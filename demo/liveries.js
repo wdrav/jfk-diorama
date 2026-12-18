@@ -104,6 +104,7 @@ export async function createLiveries() {
         size: Math.max(size.x, size.z),
         // centre height above the ground: the measured gear's ground line, else the belly
         clearance: gear && built.userData.ground !== undefined ? -built.userData.ground : -box.min.y,
+        cabin: sh.cabin, cockpit: sh.cockpit, // window rows, for the night lights
         name: base.name, airline: ix.airlines[base.airline]?.name, special: base.kind !== 'standard',
       }
       return holder

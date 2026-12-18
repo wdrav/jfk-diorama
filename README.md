@@ -36,6 +36,8 @@ work is no longer part of the page.
 - **Trails.** Every airborne plane has a faint trail. The selected plane's real track is drawn from the positions
   recorded while the page has been open. A dashed line continues toward its origin along the great circle.
 - **Flight panel and minimap.** Details for the selected plane, with *Zoom to plane* and *Follow*, and a minimap.
+- **Aircraft lights at night.** In the Night style planes carry nav lights, flashing strobes, red beacons, landing and
+  taxi lights, and lit cabin windows (parked planes at the gate glow too).
 - **Art styles** that share one shader and palette system: Tilt-shift sunrise (the default), Tiny pixel with a
   pixel-size slider, Tilt-shift diorama, Low-poly sunrise, Night lights, and Blueprint.
 - **Built from OpenStreetMap.** Runways, taxiways, aprons, terminals and hangars, 146 jet bridges, and the 84.9 m
@@ -102,6 +104,7 @@ demo/                  The web app (static files)
   index.html           UI shell and the three.js import map
   main.js              Scene, styles (STYLES), shaders, fleet, camera, controls
   aircraft.js          Procedural aircraft models (fallback)
+  planelights.js       Night-mode aircraft lights (nav, strobes, beacons, windows)
   liveries.js          Open Liveries loader and model builder
   clouds.js            Cloud bank and drifting clouds
   minimap.js           Minimap

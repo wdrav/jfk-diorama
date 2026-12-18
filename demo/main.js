@@ -4,6 +4,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { buildAircraft, dims } from './aircraft.js'
 import { createClouds, MAX_SHADOWS } from './clouds.js'
 import { createLiveries } from './liveries.js'
+import { createPlaneLights } from './planelights.js'
 import { createMiniMap, distanceKm } from './minimap.js'
 
 THREE.ColorManagement.enabled = false // author colours = screen colours (it's a style demo)
@@ -673,10 +674,7 @@ function pitchFor(a, sp, vy) {
 }
 function createFleet(world, snap) {
   const grp = new THREE.Group(), list = [], byHex = new Map()
-  const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(MAX_PLANES * 3), 3))
-  const beacons = new THREE.Points(lg, new THREE.PointsMaterial({ color: '#ff3b30', size: 5, sizeAttenuation: false, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }))
-  beacons.userData.nightOnly = true; beacons.frustumCulled = false; grp.add(beacons)
-  const fleet = { grp, list, byHex, beacons, live: false }
+  const fleet = { grp, list, byHex, lights: createPlaneLights(() => !!STYLES[style].night), live: false }
 
   // where report `a` puts the plane (parked ones snapped onto their stand), its velocity and heading
   function place(p, a) {
@@ -742,7 +740,7 @@ function createFleet(world, snap) {
     place(p, a); record(p, tRef)
     if (params.has('seedtrail') && !a.ground) seedHistory(p, tRef) // DEBUG: fake a past track so headless shots have a trail
     m.position.copy(p.ref); m.rotation.y = p.yaw; m.rotation.z = p.pitch
-    list.push(p); byHex.set(a.hex, p); grp.add(m); castShadow(p, grp)
+    list.push(p); byHex.set(a.hex, p); grp.add(m); castShadow(p, grp); fleet.lights.attach(p) // after the shadow clone, which would copy the light points
     if (liveriesLib) paintPlane(p, fleet, liveriesLib)
     return p
   }
@@ -808,7 +806,7 @@ async function paintPlane(p, fleet, liveries) {
   p.m.clear(); p.m.add(m)
   p.m.userData.size = m.userData.size; p.m.userData.livery = m.userData
   if (p.a.ground) p.ref.y = p.groundY + m.userData.clearance
-  castShadow(p, fleet.grp)
+  castShadow(p, fleet.grp); fleet.lights.attach(p, m) // p.m.clear() dropped the old ones
 }
 // All of them, nearest first, one at a time with a frame between, so painting never stalls the view.
 async function paintFleet(fleet, liveries) {
@@ -835,6 +833,7 @@ const minimap = createMiniMap($('#minimap'), worldLand)
 
 const jfkWorld = buildAirport(jAp, true, jExtra, jLand)
 jfkWorld.userData.heightAt = () => 0
+let style = STYLES[params.get('style')] ? params.get('style') : 'sunrise'
 let liveriesLib = null, selected = null, down = null
 const fleet = createFleet(jfkWorld, standSnapper(jAp))
 jfkWorld.add(fleet.grp)
@@ -899,7 +898,6 @@ if (params.has('snapshot')) fleet.ingest(jPl, false)
 else await Promise.race([Promise.all([poll(), loadTracks()]), new Promise((r) => setTimeout(r, 4000))]) // don't hold the page for a slow feed
 if (!fleet.data) fleet.ingest(jPl, false)
 
-let style = STYLES[params.get('style')] ? params.get('style') : 'sunrise'
 let current = null, tween = null, pixel = 1
 $('#px').oninput = (e) => { pixel = Number(e.target.value); $('#pxv').textContent = pixel === 1 ? 'off' : pixel + '×'; resize() }
 
@@ -1271,9 +1269,9 @@ function frame(now) {
 
   // aircraft: dead reckoning between reports (fleet.position), a minimum on-screen size, labels
   const H = innerHeight, nowS = now / 1000
-  const tanF = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), bpos = fleet.beacons.geometry.attributes.position
-  const blink = (now % 1200) < 150
-  fleet.list.forEach((p, i) => {
+  const tanF = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))
+  fleet.lights.tick((now - t0) / 1000, (pixel > 1 ? rtPixel : rtSmooth).height)
+  fleet.list.forEach((p) => {
     fleet.position(p, nowS, p.m.position)
     let dy = p.yaw - p.m.rotation.y; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); p.m.rotation.y += dy * 0.08 // turn smoothly
     p.m.rotation.z += ((p.pitch || 0) - p.m.rotation.z) * 0.05 // pitch up / down smoothly
@@ -1291,7 +1289,6 @@ function frame(now) {
         p.shadow.matrixWorldNeedsUpdate = true
       }
     }
-    bpos.setXYZ(i, p.m.position.x, p.m.position.y + (blink ? 0 : -1e6), p.m.position.z)
     tmp.copy(p.m.position).project(camera)
     const show = !p.a.ground || d < 2500
     if (show && tmp.z < 1 && Math.abs(tmp.x) < 1.05 && Math.abs(tmp.y) < 1.05) {
@@ -1312,7 +1309,6 @@ function frame(now) {
     } else t.el.style.display = 'none'
   }
   updateTrails(now, nowS)
-  bpos.needsUpdate = true; fleet.beacons.geometry.setDrawRange(0, fleet.list.length)
   updateHover()
 
   castMat.visible = !off.has('cast')
