@@ -11,6 +11,11 @@
                      A background thread samples the merged positions every ~5 s, so tracks keep growing with no page
                      open and a reloaded page gets the whole path back. In memory only. On the website: a Worker.
 
+Relay for the website: the ADS-B feeds refuse Cloudflare's network, so with RELAY_URL (e.g.
+https://jfkdiorama.com/api/ingest) and RELAY_KEY (the Worker's INGEST_KEY secret) set, every merge is also POSTed to
+the Worker, which serves it to visitors. Run it on any always-on machine with a home connection. Without the variables
+it's just the local dev server.
+
 Ground traffic more than 5 km from JFK (LaGuardia, mostly) is dropped; everything airborne is kept.
 
 Parked-plane memory: many aircraft switch their transponder off at the gate, so they vanish from the feeds the moment
@@ -29,7 +34,7 @@ FEEDS = {
     "adsb.fi": "https://opendata.adsb.fi/api/v3/lat/{lat}/lon/{lon}/dist/{nm}",
     "adsb.lol": "https://api.adsb.lol/v2/lat/{lat}/lon/{lon}/dist/{nm}",
 }
-EVERY = {"adsb.fi": 4, "adsb.lol": 10}  # seconds between requests to each feed (adsb.lol answers 429 if pushed)
+EVERY = {"adsb.fi": 4, "adsb.lol": 180}  # seconds between requests to each feed (adsb.lol now allows 500 a day per IP without a key)
 BACKOFF, KEEP = 30, 60                    # after an error, wait 30 s; reuse a feed's last good reply for up to 60 s
 GROUND_KM = 5                             # ground traffic beyond this is another airport
 TRACK_CAP, TRACK_FORGET, TRACK_BEAT = 2400, 15 * 60, 60  # points kept per plane (~3 h at 5 s), forget a plane this long after it was last heard, heartbeat for a parked one (s)
@@ -166,7 +171,30 @@ def live():
                            "feeds": [n for n, ac, _ in results if ac is not None],
                            "aircraft": list(seen.values()) + ghosts}).encode()
         cache.update(t=time.time(), body=body)
+        if RELAY_URL and RELAY_KEY:  # hand the merge (not the parked ghosts: the Worker keeps its own memory) to the website
+            push = json.dumps({"captured": time.time(), "feeds": [n for n, ac, _ in results if ac is not None],
+                               "aircraft": list(seen.values())}).encode()
+            threading.Thread(target=relay, args=(push,), daemon=True).start()
         return body
+
+
+RELAY_URL, RELAY_KEY = os.environ.get("RELAY_URL"), os.environ.get("RELAY_KEY")
+relay_state = {"fails": 0}
+
+
+def relay(body):
+    req = urllib.request.Request(RELAY_URL, data=body, method="POST", headers={
+        **UA, "Content-Type": "application/json", "Authorization": f"Bearer {RELAY_KEY}"})
+    try:
+        with urllib.request.urlopen(req, timeout=8) as r:
+            r.read()
+        if relay_state["fails"]:
+            print("  relay: back", file=sys.stderr)
+        relay_state["fails"] = 0
+    except Exception as e:
+        relay_state["fails"] += 1
+        if relay_state["fails"] in (1, 10) or relay_state["fails"] % 100 == 0:  # don't flood the log
+            print(f"  relay: {e} ({relay_state['fails']} failures)", file=sys.stderr)
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):

@@ -1,11 +1,11 @@
-# Tiny JFK
+# JFK Diorama
 
-![Tiny JFK: Terminal 5 at sunrise, tilt-shift style, with live aircraft](docs/images/hero.png)
+![JFK Diorama: Terminal 5 at sunrise, tilt-shift style, with live aircraft](docs/images/hero.png)
 
 > **Inspired by [Tiny SFO](https://tinysfo.com) by [Eliot Hertenstein](https://eliot.sh).**
 > This is an independent project. It shares no code, art or map tiles with Tiny SFO.
 
-**Tiny JFK** is a miniature of New York's John F. Kennedy airport that runs in the browser. It is built with
+**JFK Diorama** is a miniature of New York's John F. Kennedy airport that runs in the browser. It is built with
 [three.js](https://threejs.org). The terminals, runways, jet bridges and control tower come from OpenStreetMap. Real
 aircraft move across it, taken from live ADS-B data and painted in their airlines' liveries. Drag, zoom and click
 a plane to see where it is going.
@@ -51,7 +51,7 @@ You need Python 3 and a modern browser. The server uses only the standard librar
 you need internet access.
 
 ```bash
-git clone https://github.com/wdrav/tiny-jfk && cd tiny-jfk
+git clone https://github.com/wdrav/jfk-diorama && cd jfk-diorama
 scripts/setup.sh          # fetches Open Liveries (submodule) and applies our small patch
 python3 scripts/serve.py
 # open http://localhost:8765/
@@ -146,12 +146,29 @@ The site runs on Cloudflare Workers: the page is served as static assets, and `w
   adsb.fi's 1 request/second limit), one parked-plane memory and one set of tracks. Both are saved to its storage.
 - **Tracks:** while anyone has visited in the last 15 minutes, an alarm samples the feeds every 5 s, so paths keep
   growing between page loads. With no visitors it stops polling.
+- **The relay (required today):** the ADS-B feeds refuse Cloudflare's network. adsb.fi and adsb.one return 403
+  (bot protection), adsb.lol returns 429 on Cloudflare's shared IPs, and airplanes.live needs an API key. So
+  `scripts/serve.py` runs on an always-on machine with a home connection and POSTs each merge to `/api/ingest`
+  every ~5 s, authenticated with the `INGEST_KEY` Worker secret. When pushes stop for 20 s, the Worker falls back to
+  polling the feeds itself (which works if you add a feed API key).
+
+```bash
+# once: a random key, stored as a Worker secret and in a private env file
+KEY=$(python3 -c "import secrets; print(secrets.token_urlsafe(32))")
+printf '%s' "$KEY" | npx wrangler secret put INGEST_KEY
+printf 'RELAY_URL=https://YOUR-DOMAIN/api/ingest\nRELAY_KEY=%s\n' "$KEY" > ~/.config/jfk-diorama/relay.env
+# run the relay (also the local dev server on :8765)
+set -a; . ~/.config/jfk-diorama/relay.env; set +a; python3 scripts/serve.py
+```
+
+adsb.lol without a key allows 500 requests a day per IP, so the relay asks it every 3 minutes; adsb.fi carries the
+live data (one request every 4 s).
 
 ```bash
 scripts/build_site.sh                 # build dist/ and worker/stands.json
 npx wrangler dev                      # local test on http://localhost:8787 (Cloudflare's runtime, no login needed)
 npx wrangler login                    # once
-npx wrangler deploy                   # publish to https://tiny-jfk.<your-subdomain>.workers.dev
+npx wrangler deploy                   # publish to https://jfk-diorama.<your-subdomain>.workers.dev
 ```
 
 For your own domain: add it to your Cloudflare account (or buy it through Cloudflare Registrar), then uncomment the

@@ -1,7 +1,7 @@
 // Cloudflare deployment: `scripts/build_site.sh && npx wrangler deploy` (see README "Deploying").
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "tiny-jfk",
+  "name": "jfk-diorama",
   "main": "worker/index.js",
   "compatibility_date": "2026-11-01",
   "observability": { "enabled": true },
@@ -11,5 +11,5 @@
   "durable_objects": { "bindings": [{ "name": "FEED", "class_name": "Feed" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Feed"] }]
   // custom domain - add once the domain is on your Cloudflare account, e.g.:
-  // "routes": [{ "pattern": "tinyjfk.com", "custom_domain": true }, { "pattern": "www.tinyjfk.com", "custom_domain": true }]
+  // "routes": [{ "pattern": "jfkdiorama.com", "custom_domain": true }, { "pattern": "www.jfkdiorama.com", "custom_domain": true }]
 }

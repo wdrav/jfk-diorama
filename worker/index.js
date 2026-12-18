@@ -1,10 +1,16 @@
-// Tiny JFK on Cloudflare: the static site is served by Workers Static Assets (dist/, built by scripts/build_site.sh);
+// JFK Diorama on Cloudflare: the static site is served by Workers Static Assets (dist/, built by scripts/build_site.sh);
 // this Worker only handles /api/*, which it hands to one Durable Object ("jfk") so every visitor shares the same
 // feed polling, parked-plane memory and tracks. A port of scripts/serve.py - keep the two in step.
 //
 //   GET /api/live   -> adsb.fi + adsb.lol around JFK, merged by ICAO hex (the fresher position wins), plus remembered
 //                      parked planes. Cached 4 s, so any number of visitors stays inside adsb.fi's 1 request/s limit.
 //   GET /api/tracks -> {hex: [[t, x, z, alt_ft, ground], ...]}: each plane's path since we started tracking it.
+//
+//   POST /api/ingest -> a relay pushes merged aircraft here (Authorization: Bearer INGEST_KEY, a Worker secret).
+//                      The ADS-B feeds refuse Cloudflare's network (adsb.fi and adsb.one: 403 bot protection;
+//                      adsb.lol: 429 on Cloudflare's shared IPs; airplanes.live: API key), so scripts/serve.py runs on
+//                      a home connection with RELAY_URL/RELAY_KEY set and pushes every ~5 s. While pushes are fresh
+//                      the Worker doesn't call the feeds itself; without them it falls back to polling them directly.
 //
 // While anyone has visited in the last 15 min, an alarm samples the feeds every 5 s so tracks keep growing between
 // page loads; then it stops (no visitors, no polling). Parked-plane memory and tracks are saved to the object's storage.
@@ -20,8 +26,8 @@ const EVERY = { 'adsb.fi': 4, 'adsb.lol': 10 } // seconds between requests to ea
 const BACKOFF = 30, KEEP = 60, GROUND_KM = 5    // after an error wait 30 s; reuse a feed's last good reply up to 60 s
 const TRACK_CAP = 2400, TRACK_FORGET = 15 * 60, TRACK_BEAT = 60
 const REMEMBER_H = 3, STAND_M = 45, SAME_STAND_M = 30
-const SAMPLE_S = 5, IDLE_S = 15 * 60, SAVE_S = 60
-const UA = { 'User-Agent': 'tiny-jfk (personal, non-commercial; https://github.com/wdrav/tiny-jfk)' }
+const SAMPLE_S = 5, IDLE_S = 15 * 60, SAVE_S = 60, PUSH_FRESH_S = 20 // a relay push counts as current for 20 s
+const UA = { 'User-Agent': 'jfk-diorama (personal, non-commercial; https://github.com/wdrav/jfk-diorama)' }
 
 // local metres around JFK (x east, z south), as scripts/fetch_data.py proj()
 const KX = 111320 * Math.cos((JFK[0] * Math.PI) / 180), r1 = (v) => Math.round(v * 10) / 10
@@ -51,6 +57,7 @@ export class Feed extends DurableObject {
 
   async fetch(request) {
     const path = new URL(request.url).pathname, now = Date.now() / 1000
+    if (path === '/api/ingest') return this.ingest(request)
     this.lastVisit = now
     if (!(await this.ctx.storage.getAlarm())) await this.ctx.storage.setAlarm(Date.now() + SAMPLE_S * 1000)
     try {
@@ -90,10 +97,28 @@ export class Feed extends DurableObject {
     return (this.inflight ||= this._live().finally(() => { this.inflight = null }))
   }
 
+  async ingest(request) { // a relay's push: already merged and slimmed (serve.py's format), ages as of `captured`
+    const key = this.env.INGEST_KEY
+    if (request.method !== 'POST' || !key || request.headers.get('Authorization') !== `Bearer ${key}`) return json('{"error":"forbidden"}', 403)
+    const d = await request.json().catch(() => null)
+    if (!Array.isArray(d?.aircraft)) return json('{"error":"bad body"}', 400)
+    this.pushed = { t: Date.now() / 1000, captured: Number(d.captured) || Date.now() / 1000, aircraft: d.aircraft, feeds: d.feeds || ['relay'] }
+    this.cache = { t: 0, body: null }
+    await this.live() // tracks and parked memory update with every push, visitors or not
+    if (Date.now() / 1000 - this.saved > SAVE_S) await this.save()
+    return json('{"ok":true}')
+  }
+
   async _live() {
-    const results = await Promise.all(Object.keys(FEEDS).map((n) => this.feed(n)))
-    if (results.every(([, ac]) => ac === null)) throw new Error('both feeds failed')
-    const seen = {}
+    const now0 = Date.now() / 1000, seen = {}
+    let feedsUsed
+    if (this.pushed && now0 - this.pushed.t < PUSH_FRESH_S) { // a relay is pushing: use it, age its reports
+      const extra = Math.max(0, now0 - this.pushed.captured)
+      for (const a of this.pushed.aircraft) if (a?.hex && Number.isFinite(a.x) && Number.isFinite(a.z)) seen[a.hex] = { ...a, age: Math.round(((a.age || 0) + extra) * 10) / 10 }
+      feedsUsed = this.pushed.feeds
+    }
+    const results = feedsUsed ? [] : await Promise.all(Object.keys(FEEDS).map((n) => this.feed(n)))
+    if (!feedsUsed && results.every(([, ac]) => ac === null)) throw new Error('no relay push and both feeds failed')
     for (const [name, ac, stale] of results) for (const a of ac || []) {
       if (a.lat === undefined) continue
       const age = (a.seen_pos ?? a.seen ?? 0) + stale, r = { ...slim(a), feed: name, age: Math.round(age * 10) / 10 }
@@ -103,7 +128,7 @@ export class Feed extends DurableObject {
     const now = Date.now() / 1000
     this.track(seen, now)
     const ghosts = this.remember(seen, now)
-    const body = JSON.stringify({ origin: JFK, captured: now, live: true, feeds: results.filter(([, ac]) => ac).map(([n]) => n),
+    const body = JSON.stringify({ origin: JFK, captured: now, live: true, feeds: feedsUsed || results.filter(([, ac]) => ac).map(([n]) => n),
       aircraft: [...Object.values(seen), ...ghosts] })
     this.cache = { t: now, body }
     return body
