@@ -2,6 +2,8 @@
 
 ![JFK Diorama: Terminal 5 at sunrise, tilt-shift style, with live aircraft](docs/images/hero.png)
 
+**Live at [jfkdiorama.com](https://jfkdiorama.com).**
+
 > **Inspired by [Tiny SFO](https://tinysfo.com) by [Eliot Hertenstein](https://eliot.sh).**
 > This is an independent project. It shares no code, art or map tiles with Tiny SFO.
 

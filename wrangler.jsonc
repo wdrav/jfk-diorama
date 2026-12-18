@@ -9,7 +9,7 @@
   "assets": { "directory": "./dist", "binding": "ASSETS", "not_found_handling": "none" },
   // one Durable Object shares feed polling, parked-plane memory and tracks between all visitors
   "durable_objects": { "bindings": [{ "name": "FEED", "class_name": "Feed" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Feed"] }]
-  // custom domain - add once the domain is on your Cloudflare account, e.g.:
-  // "routes": [{ "pattern": "jfkdiorama.com", "custom_domain": true }, { "pattern": "www.jfkdiorama.com", "custom_domain": true }]
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Feed"] }],
+  // the site's domains (registered with Cloudflare; custom_domain creates the DNS records and certificates)
+  "routes": [{ "pattern": "jfkdiorama.com", "custom_domain": true }, { "pattern": "www.jfkdiorama.com", "custom_domain": true }]
 }
