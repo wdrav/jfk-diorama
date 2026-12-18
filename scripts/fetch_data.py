@@ -10,7 +10,6 @@ Outputs (in ../demo/data/):
 Everything is projected to local metres (x east, z south) around an origin.
 """
 import io, json, math, os, time, urllib.parse, urllib.request
-from PIL import Image
 
 OUT = os.path.join(os.path.dirname(__file__), "..", "demo", "data")
 os.makedirs(OUT, exist_ok=True)
@@ -63,6 +62,7 @@ def height_of(tags):
 
 def water_mask(name, origin, lat_n, lat_s, lon_w, lon_e, W=512, H=512, z=14):
     """Water = elevation <= 0.5 m in AWS Terrain Tiles (sea level is flattened to ~0, land is 1 m+)."""
+    from PIL import Image  # only needed here; keeps serve.py (which imports this module) free of Pillow
     print(f"{name} water mask (AWS Terrain Tiles z{z})…")
     def tile(lat, lon):
         n = 2 ** z

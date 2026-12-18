@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- macOS stopgap for the relay: starts at login and restarts if it exits. Install:
+     cp relay/com.jfk-diorama.relay.plist ~/Library/LaunchAgents/ && launchctl load ~/Library/LaunchAgents/com.jfk-diorama.relay.plist
+     It stops whenever the Mac sleeps; for a truly always-on relay use relay/Dockerfile on a small server. -->
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.jfk-diorama.relay</string>
+  <key>ProgramArguments</key><array><string>/Users/william/Code/tiny-skyline/relay/run-relay.sh</string></array>
+  <key>EnvironmentVariables</key><dict><key>PYTHON</key><string>/Users/william/anaconda3/bin/python3</string></dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>15</integer>
+  <key>StandardOutPath</key><string>/tmp/jfk-diorama-relay.log</string>
+  <key>StandardErrorPath</key><string>/tmp/jfk-diorama-relay.log</string>
+</dict></plist>
