@@ -1,0 +1,23 @@
+# OS / editor / agent files
+.DS_Store
+.pi/
+.vscode/
+.idea/
+
+# Python / Node
+__pycache__/
+*.pyc
+.venv/
+node_modules/
+
+# Runtime state: parked-plane memory written by scripts/serve.py
+cache/
+
+# Old backups and the retired Denver version (kept locally only)
+archive/
+
+# Scratch screenshots from scripts/shot.sh and scripts/shots.sh (README images live in docs/images/)
+shots/
+
+# Build output inside the vendored library (never needed to run the demo)
+vendor/open-liveries/build/

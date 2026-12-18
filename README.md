@@ -1,0 +1,170 @@
+# Tiny JFK
+
+![Tiny JFK: Terminal 5 at sunrise, tilt-shift style, with live aircraft](docs/images/hero.png)
+
+> **Inspired by [Tiny SFO](https://tinysfo.com) by [Eliot Hertenstein](https://eliot.sh).**
+> This is an independent project. It shares no code, art or map tiles with Tiny SFO.
+
+**Tiny JFK** is a miniature of New York's John F. Kennedy airport that runs in the browser. It is built with
+[three.js](https://threejs.org). The terminals, runways, jet bridges and control tower come from OpenStreetMap. Real
+aircraft move across it, taken from live ADS-B data and painted in their airlines' liveries. Drag, zoom and click
+a plane to see where it is going.
+
+The repository directory is called `tiny-skyline`. It began as a style lab for a Denver skyline, and the Denver
+work is no longer part of the page.
+
+| Night lights | Tiny pixel | A selected plane's route |
+|---|---|---|
+| ![Night lights style](docs/images/night.png) | ![Tiny pixel style](docs/images/pixel.png) | ![Route trail of an arriving plane](docs/images/route.png) |
+
+## Features
+
+- **Live aircraft.** The server merges [adsb.fi](https://adsb.fi) and [adsb.lol](https://adsb.lol) by ICAO hex,
+  and the fresher position wins. The page polls every 5 s and dead-reckons between reports. A new report fades in
+  over about 1 s instead of making the plane jump, and headings turn smoothly. Without a live endpoint the page
+  plays a saved snapshot.
+- **Real liveries.** Aircraft with a measured shape (by ICAO type) are painted with the airline's scheme from
+  [Open Liveries](https://github.com/majonesmax/open-liveries). The scheme is chosen from the registration first
+  (special schemes), then the callsign's operator, then the airline's default. Other aircraft (general aviation,
+  helicopters, unknown types) use a simple procedural model.
+- **Routes.** Clicking a plane shows its origin and destination, looked up by callsign on
+  [adsbdb](https://www.adsbdb.com). adsbdb gives the *usual* route for a flight number, which can be out of date.
+- **Parked-plane memory.** Many airlines' aircraft switch their transponder off at the gate. The server remembers
+  any plane it heard stopped at an OSM stand and keeps showing it there, with a faded label such as "38 min ago".
+  A memory is dropped when the plane is heard moving or airborne, when another plane is heard on the same stand,
+  or after 3 hours. Parked planes snap to the stand's lead-in line.
+- **Trails.** Every airborne plane has a faint trail. The selected plane's real track is drawn from the positions
+  recorded while the page has been open. A dashed line continues toward its origin along the great circle.
+- **Flight panel and minimap.** Details for the selected plane, with *Zoom to plane* and *Follow*, and a minimap.
+- **Art styles** that share one shader and palette system: Tilt-shift sunrise (the default), Tiny pixel with a
+  pixel-size slider, Tilt-shift diorama, Low-poly sunrise, Night lights, and Blueprint.
+- **Built from OpenStreetMap.** Runways, taxiways, aprons, terminals and hangars, 146 jet bridges, and the 84.9 m
+  control tower. Window grids are drawn in the shader and light up at night. Terminal name signs are included.
+- **Ground and sky.** Land cover (grass, scrub, parks, trees, marsh, sand), a Jamaica Bay water mask built from
+  terrain tiles, pixel-art turf, long cast shadows, and a cloud bank that hides the edge of the baked data.
+
+## Quick start
+
+You need Python 3 and a modern browser. The server uses only the standard library. three.js loads from a CDN, so
+you need internet access.
+
+```bash
+python3 scripts/serve.py
+# open http://localhost:8765/
+```
+
+`scripts/serve.py` serves `demo/` on port 8765 with caching off. It also serves `GET /api/live`, which fetches
+adsb.fi and adsb.lol, merges them and keeps the parked-plane memory. The memory is saved in `cache/parked.json` and
+only fills while the server runs. Serving `demo/` with any other static server also works, but the page then plays
+the saved snapshot.
+
+### Controls
+
+- Drag to rotate. Right-drag or Shift-drag to pan.
+- Scroll to zoom toward the pointer. Double-click to fly in.
+- `+` / `-` / `0` or the on-screen buttons to zoom and reset. Arrow keys pan. `Esc` closes the panel.
+- Click a plane for its details.
+
+### Re-baking the data
+
+The map data in `demo/data/` is committed, so you only need this to refresh it. It needs Python 3 and Pillow, and
+it queries Overpass and AWS terrain tiles.
+
+```bash
+python3 scripts/fetch_data.py          # everything: OSM airport features, extras, land cover, water mask, plane snapshot
+python3 scripts/fetch_data.py planes   # just the fallback plane snapshot (jfk_planes.json)
+python3 scripts/fetch_data.py ground   # just the land cover and the water mask
+```
+
+### Debug query parameters
+
+Add these to the page URL, for example `http://localhost:8765/?style=night&off=clouds`.
+
+| Parameter | Effect |
+|---|---|
+| `style=NAME` | Start in a style: `sunrise` (default), `pixel`, `diorama`, `lowpoly`, `night`, `blueprint` |
+| `snapshot` | Skip live polling and play the saved snapshot |
+| `live=URL` | Poll another endpoint instead of `./api/live` |
+| `cam=x,y,z,tx,ty,tz` | Set the camera position and target, in local metres |
+| `select=CALLSIGN` | Select the plane with this callsign once it loads |
+| `off=a,b` | Hide parts of the scene: `clouds`, `sky`, `cast` (cast shadows) |
+| `seedtrail[=seconds]` | Fake a past track so a trail shows right after load |
+| `debug` | Show errors in the page title (for headless runs) |
+| `probe` | Orbit the camera and log per-frame values (see `scripts/probe.sh`) |
+
+`scripts/shot.sh NAME "query"` takes one headless-Chrome screenshot into `shots/` (which is git-ignored). It
+needs a running server and Chrome on macOS.
+
+## Project layout
+
+```
+demo/                  The web app (static files)
+  index.html           UI shell and the three.js import map
+  main.js              Scene, styles (STYLES), shaders, fleet, camera, controls
+  aircraft.js          Procedural aircraft models (fallback)
+  liveries.js          Open Liveries loader and model builder
+  clouds.js            Cloud bank and drifting clouds
+  minimap.js           Minimap
+  data/                Baked OSM, land cover, water and snapshot JSON
+  ol -> ../vendor/open-liveries   (symlink)
+scripts/
+  serve.py             Static server + /api/live + parked-plane memory
+  fetch_data.py        Data baking (OSM, terrain, plane snapshot)
+  shot.sh, shots.sh, probe.sh   Headless-Chrome helpers
+vendor/open-liveries/  Vendored copy of Open Liveries (see Credits)
+docs/images/           README images
+PLAN.md                Research notes and decisions
+```
+
+## How it works
+
+- **Baked data.** `fetch_data.py` takes OSM features around JFK from Overpass and projects them to local metres
+  (x east, z south). It also builds a land-cover layer and a water mask from AWS terrain tiles (water is
+  elevation of 0.5 m or less). Buildings are clipped to a 4.2 km circle. A cloud bank covers everything past it.
+- **Rendering.** One three.js scene with a custom ground and building shader. Each art style is a palette plus
+  post-processing settings (pixelation, tilt-shift blur, posterize, saturation, vignette).
+- **Aircraft.** `/api/live` returns planes as local metres plus type, registration and callsign. The page
+  dead-reckons them, snaps parked planes to the nearest OSM stand, and builds each model once per
+  (scheme, shape) and clones it per aircraft. Models are painted one plane at a time, nearest first, to keep
+  start-up smooth.
+- **No build step.** The browser loads the ES modules directly.
+
+## Deploying (planned, not done)
+
+The page is static files, so any static host can serve it (for example GitHub Pages or Cloudflare Pages).
+The part that needs a server is `/api/live`, because neither ADS-B feed sends CORS headers. The plan is a small
+Cloudflare Worker that does what `serve.py` does now. It would poll adsb.fi and adsb.lol, merge by hex, cache for
+a few seconds so the feeds only ever see one client, and add CORS headers. Moving the parked-plane memory into the
+Worker (KV or a Durable Object) is also planned. None of this exists yet.
+
+## Roadmap
+
+These are ideas from research. None of them is built.
+
+- A high-resolution baked ground texture with real markings from OSM, instead of flat polygons.
+- Instanced cars on the highways around the airport.
+- Apron vehicles (tugs, fuel trucks, buses).
+- A Cloudflare Worker for `/api/live` and a public deployment.
+- Gate and schedule data to label parked planes (see `PLAN.md` for the options and costs).
+
+## Credits and licences
+
+**Inspired by [Tiny SFO](https://tinysfo.com) by [Eliot Hertenstein](https://eliot.sh)**
+([GitHub](https://github.com/eiiot), [X/Twitter](https://twitter.com/eiioth)). Tiny SFO is not open source. This
+project does not use its code, art, liveries or tiles.
+
+**The project's own licence has not been chosen yet. Until one is added, all rights are reserved.**
+The third-party data and code below keep their own licences.
+
+| What | Source | Licence / terms |
+|---|---|---|
+| Map data | © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, via Overpass | [ODbL 1.0](https://opendatacommons.org/licenses/odbl/). The baked files in `demo/data/` are derived from it, so keep the attribution "Map data © OpenStreetMap contributors". |
+| Liveries and aircraft shapes | [Open Liveries](https://github.com/majonesmax/open-liveries) by Matt Jones, vendored in `vendor/open-liveries/` | Data: CC0 1.0 (`LICENSE-DATA`). Code: MIT (`LICENSE`). Our local changes are marked `tiny-skyline patch` in `examples/svg-viewer/js/three/measured-model.js`. Airline names, logos and liveries may still be trademarks of their owners. |
+| Live aircraft positions | [adsb.fi](https://adsb.fi) open data | Personal, non-commercial use only. The rate limit is 1 request per second. Cite and link adsb.fi. |
+| Live aircraft positions | [adsb.lol](https://www.adsb.lol) | ODbL 1.0. Attribute adsb.lol. |
+| Routes | [adsbdb.com](https://www.adsbdb.com) | Free API. Check their terms before heavy use. |
+| Terrain and water mask | [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Terrarium format, from Mapzen) | Built from several sources, including USGS NED and SRTM. Follow the [attribution list](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) when the data is shown. |
+| 3D engine | [three.js](https://threejs.org) 0.170, loaded from jsDelivr | MIT |
+
+Aircraft positions come from volunteer ADS-B receivers. Do not use this project for navigation or safety
+decisions.

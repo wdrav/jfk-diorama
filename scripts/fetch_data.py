@@ -1,0 +1,273 @@
+#!/usr/bin/env python3
+"""Bake the JFK data for the demo (the Denver half lives in archive/denver/).
+
+Outputs (in ../demo/data/):
+  jfk_airport.json       OSM runways/taxiways/aprons/terminals/buildings at JFK
+  jfk_extra.json         OSM multipolygon aprons/terminals, parking, roads, jet bridges, the tower
+  jfk_water.json         Jamaica Bay water mask (AWS Terrain Tiles, elevation <= 0.5 m)
+  jfk_planes.json        adsb.fi + adsb.lol snapshot around JFK (merged by hex): the fallback when /api/live is down
+
+Everything is projected to local metres (x east, z south) around an origin.
+"""
+import io, json, math, os, time, urllib.parse, urllib.request
+from PIL import Image
+
+OUT = os.path.join(os.path.dirname(__file__), "..", "demo", "data")
+os.makedirs(OUT, exist_ok=True)
+UA = {"User-Agent": "tiny-skyline-research/0.1"}
+
+JFK = (40.6413, -73.7781)
+
+
+def get(url, data=None, timeout=120):
+    req = urllib.request.Request(url, data=data, headers=UA)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+OVERPASS = ["https://overpass-api.de/api/interpreter", "https://maps.mail.ru/osm/tools/overpass/api/interpreter"]
+
+
+def overpass(q):
+    for attempt in range(6):
+        url = OVERPASS[attempt % len(OVERPASS)]  # the main server is often at capacity: alternate with a mirror
+        try:
+            return json.loads(get(url, urllib.parse.urlencode({"data": q}).encode()))
+        except Exception as e:
+            print("  overpass retry", attempt, url, e)
+            time.sleep(5 * 2 ** (attempt // 2))
+    raise SystemExit("overpass failed")
+
+
+def proj(origin):
+    lat0, lon0 = origin
+    kx = 111320 * math.cos(math.radians(lat0))
+    return lambda lat, lon: (round((lon - lon0) * kx, 1), round(-(lat - lat0) * 110540, 1))
+
+
+def height_of(tags):
+    h = tags.get("height") or tags.get("building:height")
+    if h:
+        try:
+            return float(h.replace("m", "").split()[0])
+        except ValueError:
+            pass
+    lv = tags.get("building:levels")
+    if lv:
+        try:
+            return float(lv) * 3.4 + 2
+        except ValueError:
+            pass
+    return 7.0  # unknown: assume a 2-storey box
+
+
+def water_mask(name, origin, lat_n, lat_s, lon_w, lon_e, W=512, H=512, z=14):
+    """Water = elevation <= 0.5 m in AWS Terrain Tiles (sea level is flattened to ~0, land is 1 m+)."""
+    print(f"{name} water mask (AWS Terrain Tiles z{z})…")
+    def tile(lat, lon):
+        n = 2 ** z
+        return (lon + 180) / 360 * n, (1 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2 * n
+    cache = {}
+    def px(lat, lon):
+        fx, fy = tile(lat, lon)
+        k = (int(fx), int(fy))
+        if k not in cache:
+            cache[k] = Image.open(io.BytesIO(get(f"https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{k[0]}/{k[1]}.png"))).convert("RGB")
+        r, g, b = cache[k].getpixel((min(255, int(fx % 1 * 256)), min(255, int(fy % 1 * 256))))
+        return r * 256 + g + b / 256 - 32768
+    rows = []
+    for j in range(H):
+        lat = lat_n + (lat_s - lat_n) * (j + 0.5) / H
+        rows.append("".join("1" if px(lat, lon_w + (lon_e - lon_w) * (i + 0.5) / W) <= 0.5 else "0" for i in range(W)))
+    p = proj(origin)
+    x0, z0 = p(lat_n, lon_w); x1, z1 = p(lat_s, lon_e)
+    json.dump({"w": W, "h": H, "x0": x0, "z0": z0, "x1": x1, "z1": z1, "rows": rows}, open(f"{OUT}/{name}_water.json", "w"))
+    print(f"  {sum(r.count('1') for r in rows) / (W * H):.0%} water, {len(cache)} tiles")
+
+
+def rings_of(rel):
+    """A multipolygon relation's member ways stitched into closed rings: (outers, inners), lists of [lat, lon]."""
+    def stitch(parts):
+        parts = [list(p) for p in parts if len(p) > 1]
+        rings = []
+        while parts:
+            ring = parts.pop(0)
+            changed = True
+            while ring[0] != ring[-1] and changed:
+                changed = False
+                for i, q in enumerate(parts):
+                    if q[0] == ring[-1]: ring += q[1:]
+                    elif q[-1] == ring[-1]: ring += q[::-1][1:]
+                    elif q[-1] == ring[0]: ring = q[:-1] + ring
+                    elif q[0] == ring[0]: ring = q[::-1][:-1] + ring
+                    else: continue
+                    parts.pop(i); changed = True; break
+            if ring[0] == ring[-1] and len(ring) > 3:
+                rings.append(ring)
+        return rings
+    geo = lambda m: [(pt["lat"], pt["lon"]) for pt in m.get("geometry", [])]
+    outer = stitch([geo(m) for m in rel.get("members", []) if m["type"] == "way" and m.get("role") in ("outer", "")])
+    inner = stitch([geo(m) for m in rel.get("members", []) if m["type"] == "way" and m.get("role") == "inner"])
+    return outer, inner
+
+
+def airport_boundary(name, origin, ref):
+    """The aerodrome's outline (aeroway=aerodrome with this ICAO code): the island the miniature keeps."""
+    print(f"{name} boundary…")
+    d = overpass(f'[out:json][timeout:90];(relation["aeroway"="aerodrome"]["icao"="{ref}"];way["aeroway"="aerodrome"]["icao"="{ref}"];);out geom;')
+    p = proj(origin)
+    rings = []
+    for el in d["elements"]:
+        if el["type"] == "relation":
+            rings += [r for r in rings_of(el)[0]]
+        elif "geometry" in el:
+            rings.append([(pt["lat"], pt["lon"]) for pt in el["geometry"]])
+    rings = [[[round(c, 1) for c in p(la, lo)] for la, lo in r] for r in rings]
+    json.dump({"origin": origin, "rings": rings}, open(f"{OUT}/{name}_boundary.json", "w"))
+    print("  ", len(rings), "rings", [len(r) for r in rings])
+
+
+def airport_extra(name, origin, bb):
+    """What the plain way query missed: multipolygon aprons/terminals/hangars, parking lots, landside roads."""
+    print(f"{name} extra layout (OSM relations, parking, roads)…")
+    d = overpass(f'[out:json][timeout:150];(relation["aeroway"~"apron|terminal|hangar"]({bb});relation["building"]["aeroway"]({bb});'
+                 f'way["amenity"="parking"]({bb});relation["amenity"="parking"]({bb});'
+                 f'way["aeroway"="jet_bridge"]({bb});way["man_made"="tower"]["height"]({bb});'
+                 f'way["highway"~"motorway|trunk|primary|secondary|tertiary|motorway_link|trunk_link|primary_link|service|unclassified"]({bb}););out geom;')
+    p = proj(origin)
+    P = lambda ring: [p(la, lo) for la, lo in ring]
+    out = []
+    for el in d["elements"]:
+        t = el.get("tags", {})
+        kind = (t.get("aeroway") if t.get("aeroway") in ("apron", "terminal", "hangar", "jet_bridge")
+                else "tower" if t.get("man_made") == "tower" else "parking" if t.get("amenity") == "parking"
+                else "road" if "highway" in t else None)
+        if not kind:
+            continue
+        if el["type"] == "relation":
+            outer, inner = rings_of(el)
+            for r in outer:
+                out.append({"k": kind, "h": round(height_of(t), 1), "n": t.get("name"), "ring": P(r), "holes": [P(h) for h in inner]})
+        elif "geometry" in el:
+            g = [(pt["lat"], pt["lon"]) for pt in el["geometry"]]
+            if kind == "jet_bridge":
+                out.append({"k": "jet_bridge", "line": P(g)})
+            elif kind == "road":
+                w = {"motorway": 14, "trunk": 12, "primary": 11, "secondary": 9, "tertiary": 8}.get(t["highway"].split("_")[0], 6)
+                out.append({"k": "road", "w": w, "line": P(g)})
+            elif g[0] == g[-1]:
+                out.append({"k": kind, "h": round(height_of(t), 1), "ring": P(g), "holes": []})
+    json.dump({"origin": origin, "features": out}, open(f"{OUT}/{name}_extra.json", "w"))
+    from collections import Counter
+    print("  ", Counter(f["k"] for f in out))
+
+
+def slim(a, p):
+    alt = a.get("alt_baro")
+    ground = alt == "ground"
+    x, z = p(a["lat"], a["lon"])
+    return {"hex": a["hex"], "cs": (a.get("flight") or "").strip(), "reg": a.get("r"),
+            "type": a.get("t"), "desc": a.get("desc"), "cat": a.get("category"),
+            "x": x, "z": z, "alt_ft": 0 if ground else (alt if isinstance(alt, (int, float)) else a.get("alt_geom") or 0),
+            "ground": ground, "gs": a.get("gs"), "track": a.get("track", a.get("true_heading", 0)),
+            "vs": 0 if ground else (a.get("baro_rate") if a.get("baro_rate") is not None else a.get("geom_rate") or 0),  # ft/min
+            "src": a.get("type")}
+
+
+def planes(name, origin, nm, also_lol=False):
+    print(f"{name} planes…")
+    p = proj(origin)
+    lat, lon = origin
+    seen = {}
+    d = json.loads(get(f"https://opendata.adsb.fi/api/v3/lat/{lat}/lon/{lon}/dist/{nm}"))
+    for a in d["ac"]:
+        if "lat" in a:
+            seen[a["hex"]] = slim(a, p) | {"feed": "adsb.fi"}
+    if also_lol:
+        time.sleep(1.2)
+        d = json.loads(get(f"https://api.adsb.lol/v2/lat/{lat}/lon/{lon}/dist/{nm}"))
+        for a in d["ac"]:
+            if "lat" in a and a["hex"] not in seen:
+                seen[a["hex"]] = slim(a, p) | {"feed": "adsb.lol"}
+    ac = list(seen.values())
+    json.dump({"origin": origin, "captured": int(time.time()), "aircraft": ac},
+              open(f"{OUT}/{name}_planes.json", "w"))
+    print(f"  {len(ac)} aircraft, {sum(a['ground'] for a in ac)} on ground")
+
+
+# OSM land cover -> the demo's ground kinds. Unlisted tags are skipped (the plain ground shows instead).
+LAND = {
+    ("landuse", "grass"): "grass", ("landuse", "meadow"): "grass", ("landuse", "greenfield"): "grass",
+    ("landuse", "village_green"): "grass", ("landuse", "recreation_ground"): "grass", ("natural", "grassland"): "grass",
+    ("natural", "heath"): "scrub", ("natural", "scrub"): "scrub",
+    ("leisure", "park"): "park", ("leisure", "golf_course"): "park", ("leisure", "pitch"): "park",
+    ("leisure", "garden"): "park", ("leisure", "playground"): "park", ("landuse", "allotments"): "park",
+    ("natural", "wood"): "trees", ("landuse", "forest"): "trees",
+    ("natural", "wetland"): "marsh",
+    ("natural", "sand"): "sand", ("natural", "beach"): "sand", ("natural", "shingle"): "sand", ("natural", "bare_rock"): "sand",
+    ("landuse", "construction"): "sand", ("landuse", "brownfield"): "sand",
+    ("natural", "water"): "water",
+    ("landuse", "residential"): "urban", ("landuse", "retail"): "urban", ("landuse", "commercial"): "urban",
+    ("landuse", "industrial"): "urban", ("landuse", "railway"): "urban", ("landuse", "depot"): "urban", ("landuse", "religious"): "urban",
+}
+
+
+def landcover(name, origin, bb):
+    """Grass, scrub, parks, woods, marsh, sand, ponds and built-up land: what the ground is made of."""
+    print(f"{name} land cover (OSM)…")
+    keys = "|".join(sorted({v for k, v in LAND}))
+    d = overpass(f'[out:json][timeout:150];(way["landuse"~"^({keys})$"]({bb});relation["landuse"~"^({keys})$"]({bb});'
+                 f'way["natural"~"^({keys})$"]({bb});relation["natural"~"^({keys})$"]({bb});'
+                 f'way["leisure"~"^({keys})$"]({bb});relation["leisure"~"^({keys})$"]({bb}););out geom;')
+    p = proj(origin)
+    P = lambda ring: [list(p(la, lo)) for la, lo in ring]
+    out = []
+    for el in d["elements"]:
+        t = el.get("tags", {})
+        kind = next((LAND[(k, t[k])] for k in ("natural", "leisure", "landuse") if (k, t.get(k)) in LAND), None)
+        if not kind:
+            continue
+        if el["type"] == "relation":
+            outer, inner = rings_of(el)
+            out += [{"k": kind, "ring": P(r), "holes": [P(h) for h in inner]} for r in outer]
+        elif "geometry" in el:
+            g = [(pt["lat"], pt["lon"]) for pt in el["geometry"]]
+            if g[0] == g[-1] and len(g) > 3:
+                out.append({"k": kind, "ring": P(g), "holes": []})
+    json.dump({"origin": origin, "features": out}, open(f"{OUT}/{name}_land.json", "w"))
+    from collections import Counter
+    print("  ", Counter(f["k"] for f in out))
+
+
+def airport(name, origin, bb, buildings=True):
+    print(f"{name} layout (OSM)…")
+    d = overpass(f'[out:json][timeout:90];(way["aeroway"~"runway|taxiway|apron|terminal|hangar|parking_position|gate|tower"]({bb});'
+                 + (f'way["building"]({bb});' if buildings else '') + ');out tags geom;')
+    p = proj(origin)
+    feats = []
+    for el in d["elements"]:
+        g = el.get("geometry")
+        if not g:
+            continue
+        t = el.get("tags", {})
+        kind = t.get("aeroway") or "building"
+        feats.append({"k": kind, "ref": t.get("ref"), "n": t.get("name"),
+                      "w": t.get("width"), "h": round(height_of(t), 1) if kind in ("building", "terminal", "hangar", "tower") else 0,
+                      "closed": g[0] == g[-1], "p": [p(pt["lat"], pt["lon"]) for pt in g]})
+    json.dump({"origin": origin, "features": feats}, open(f"{OUT}/{name}_airport.json", "w"))
+    from collections import Counter
+    print("  ", Counter(f["k"] for f in feats))
+
+
+if __name__ == "__main__":
+    import sys
+    if sys.argv[1:] == ["planes"]:  # just refresh the fallback snapshot
+        planes("jfk", JFK, 10, also_lol=True); sys.exit()
+    if sys.argv[1:] == ["ground"]:  # just the land cover and the water mask
+        landcover("jfk", JFK, "40.615,-73.835,40.668,-73.738")
+        water_mask("jfk", JFK, 40.700, 40.575, -73.880, -73.675, W=1024, H=1024, z=15); sys.exit()
+    airport("jfk", JFK, "40.615,-73.835,40.668,-73.738"); time.sleep(1.5)
+    planes("jfk", JFK, 10, also_lol=True)
+    airport_extra("jfk", JFK, "40.615,-73.835,40.668,-73.738")
+    landcover("jfk", JFK, "40.615,-73.835,40.668,-73.738")
+    water_mask("jfk", JFK, 40.700, 40.575, -73.880, -73.675, W=1024, H=1024, z=15)  # ~17 m per pixel
