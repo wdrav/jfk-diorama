@@ -44,6 +44,11 @@ work is no longer part of the page.
   pixel-size slider, Tilt-shift diorama, Low-poly sunrise, Night lights, and Blueprint.
 - **Built from OpenStreetMap.** Runways, taxiways, aprons, terminals and hangars, 146 jet bridges, and the 84.9 m
   control tower. Window grids are drawn in the shader and light up at night. Terminal name signs are included.
+- **Real road and runway markings.** `demo/markings.js` draws highways with shoulders, lane dividers (3 m dash, 9 m gap),
+  edge lines and yellow centre lines per the OSM lane count, with round joins and no paint inside junctions. Runways get
+  FAA-style threshold stripes, block-glyph designators (facing the landing direction), aiming-point and touchdown-zone bars,
+  side stripes and centreline dashes. Taxiways get mitred joins, double yellow edge lines, and hold-short markings where they
+  meet a runway. The paint is geometry; the shader fades thin lines out by distance so nothing shimmers.
 - **Ground and sky.** Land cover (grass, scrub, parks, trees, marsh, sand), a Jamaica Bay water mask built from
   terrain tiles, pixel-art turf, long cast shadows, and a cloud bank that hides the edge of the baked data.
 
@@ -79,6 +84,7 @@ it queries Overpass and AWS terrain tiles.
 ```bash
 python3 scripts/fetch_data.py          # everything: OSM airport features, extras, land cover, water mask, plane snapshot
 python3 scripts/fetch_data.py planes   # just the fallback plane snapshot (jfk_planes.json)
+python3 scripts/fetch_data.py extra    # just jfk_extra.json (roads with lanes/oneway/node ids, parking, jet bridges, tower)
 python3 scripts/fetch_data.py ground   # just the land cover and the water mask
 ```
 

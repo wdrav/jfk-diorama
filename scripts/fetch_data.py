@@ -127,6 +127,46 @@ def airport_boundary(name, origin, ref):
     print("  ", len(rings), "rings", [len(r) for r in rings])
 
 
+def _int(v):
+    try:
+        return int(str(v).split(";")[0])
+    except (TypeError, ValueError):
+        return None
+
+
+def road_feature(el, t, line):
+    """One OSM highway way as {k:'road', id, nodes, hw, ...}; nodes[i] is the OSM node id of line[i], so ways that share a
+    node id share the exact point (a graph: ways meet only at shared node ids)."""
+    hw = t["highway"]
+    cls = hw.split("_")[0]
+    link = hw.endswith("_link")
+    ow = t.get("oneway")
+    ow = {"yes": 1, "true": 1, "1": 1, "-1": -1, "reverse": -1, "no": 0, "false": 0, "0": 0}.get(ow)
+    if ow is None:  # unset: motorways, their links and roundabouts imply one-way
+        ow = 1 if (cls == "motorway" or t.get("junction") in ("roundabout", "circular")) else 0
+    nodes = el.get("nodes") or []
+    line = [list(q) for q in line]
+    if ow == -1:  # normalise: oneway ways always run in their direction of travel (reverse geometry + node ids)
+        line.reverse(); nodes = nodes[::-1]; ow = 1
+    lanes = _int(t.get("lanes"))
+    lf, lb = _int(t.get("lanes:forward")), _int(t.get("lanes:backward"))
+    if ow == 1 and lanes is None:
+        lanes = lf
+    if lanes is None and lf is not None and lb is not None:
+        lanes = lf + lb
+    n = lanes or {"motorway": 2 if ow else 4, "trunk": 2 if ow else 4, "primary": 2, "secondary": 2}.get(cls, 1 if ow else 2)
+    if link:
+        lw = 3.6 * n + (3.0 if cls in ("motorway", "trunk") else 0.6)  # ramps: one or two lanes, a bit of shoulder
+    elif cls in ("motorway", "trunk"):
+        lw = 3.6 * n + 3.7 + (3.0 if ow else 3.7)  # lanes + shoulders (wider on the median side's inner shoulder is ignored)
+    else:
+        lw = 3.4 * n + (2.4 if cls in ("primary", "secondary", "tertiary") else 1.2)  # + parking/kerb margin
+    return {"k": "road", "id": el.get("id"), "hw": hw, "w": round(lw, 1), "nl": n, "lanes": lanes, "lf": lf, "lb": lb, "oneway": ow,
+            "name": t.get("name"), "ref": t.get("ref"), "bridge": t.get("bridge") in ("yes", "viaduct", "movable"),
+            "tunnel": t.get("tunnel") in ("yes", "building_passage"), "layer": _int(t.get("layer")) or 0,
+            "line": line, "nodes": nodes}
+
+
 def airport_extra(name, origin, bb):
     """What the plain way query missed: multipolygon aprons/terminals/hangars, parking lots, landside roads."""
     print(f"{name} extra layout (OSM relations, parking, roads)…")
@@ -153,8 +193,7 @@ def airport_extra(name, origin, bb):
             if kind == "jet_bridge":
                 out.append({"k": "jet_bridge", "line": P(g)})
             elif kind == "road":
-                w = {"motorway": 14, "trunk": 12, "primary": 11, "secondary": 9, "tertiary": 8}.get(t["highway"].split("_")[0], 6)
-                out.append({"k": "road", "w": w, "line": P(g)})
+                out.append(road_feature(el, t, P(g)))
             elif g[0] == g[-1]:
                 out.append({"k": kind, "h": round(height_of(t), 1), "ring": P(g), "holes": []})
     json.dump({"origin": origin, "features": out}, open(f"{OUT}/{name}_extra.json", "w"))
@@ -266,6 +305,8 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["ground"]:  # just the land cover and the water mask
         landcover("jfk", JFK, "40.615,-73.835,40.668,-73.738")
         water_mask("jfk", JFK, 40.700, 40.575, -73.880, -73.675, W=1024, H=1024, z=15); sys.exit()
+    if sys.argv[1:] == ["extra"]:  # just the extras (roads, parking, jet bridges, ...): jfk_extra.json
+        airport_extra("jfk", JFK, "40.615,-73.835,40.668,-73.738"); sys.exit()
     airport("jfk", JFK, "40.615,-73.835,40.668,-73.738"); time.sleep(1.5)
     planes("jfk", JFK, 10, also_lol=True)
     airport_extra("jfk", JFK, "40.615,-73.835,40.668,-73.738")

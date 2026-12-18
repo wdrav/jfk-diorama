@@ -5,6 +5,7 @@ import { buildAircraft, dims } from './aircraft.js'
 import { createClouds, MAX_SHADOWS } from './clouds.js'
 import { createLiveries } from './liveries.js'
 import { createPlaneLights } from './planelights.js'
+import { paintRoads, paintRunway, paintTaxiways, mergeRunways } from './markings.js'
 import { createMiniMap, distanceKm } from './minimap.js'
 
 THREE.ColorManagement.enabled = false // author colours = screen colours (it's a style demo)
@@ -118,18 +119,18 @@ const worldMat = new THREE.ShaderMaterial({
     uBlue: { value: 0 }, uLine: { value: new THREE.Color() }, uOriginElev: { value: 1609 }, uCam: { value: new THREE.Vector3() },
   },
   vertexShader: /* glsl */ `
-    attribute float kind; attribute float shade;
-    varying vec3 vW; varying vec3 vN; varying float vKind; varying float vShade;
+    attribute float kind; attribute float shade; attribute float pw;
+    varying vec3 vW; varying vec3 vN; varying float vKind; varying float vShade; varying float vPw;
     void main() {
       vec4 w = modelMatrix * vec4(position, 1.0);
-      vW = w.xyz; vN = normal; vKind = kind; vShade = shade;
+      vW = w.xyz; vN = normal; vKind = kind; vShade = shade; vPw = pw;
       gl_Position = projectionMatrix * viewMatrix * w;
     }`,
   fragmentShader: /* glsl */ `
     uniform sampler2D uUrban; uniform vec4 uUrbanBox; uniform vec4 uBank; uniform float uBankR; uniform vec3 uFloor; uniform float uFloorOn;
     uniform vec4 uShadows[${MAX_SHADOWS}]; uniform vec3 uPal[22]; uniform sampler2D uWater; uniform float uWaterOn; uniform vec4 uWaterBox; uniform vec3 uTer[5]; uniform vec3 uSun, uSunCol, uAmb, uFogCol, uLine, uCam;
     uniform float uFogDen, uNight, uFlat, uBlue, uOriginElev;
-    varying vec3 vW; varying vec3 vN; varying float vKind; varying float vShade;
+    varying vec3 vW; varying vec3 vN; varying float vKind; varying float vShade; varying float vPw;
     vec3 gF; // fwidth(vW), taken once at the top of main: derivatives inside non-uniform branches are undefined
     float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
     float vnoise(vec2 p) {
@@ -230,7 +231,14 @@ const worldMat = new THREE.ShaderMaterial({
       if (uFloorOn > 0.5) col = mix(col, uFloor, smoothstep(250.0, 1100.0, bankSd(vW.xz))); // under the cloud bank
       float d = length(vW - uCam) * uFogDen;
       col = mix(col, uFogCol, 1.0 - exp(-d * d));
-      gl_FragColor = vec4(col, 1.0);
+      // painted markings (vPw = the paint's width in metres): fade out once a line is under ~1 pixel wide, so thin paint never shimmers
+      float alpha = 1.0;
+      if (vPw > 0.0) {
+        vec3 dx = dFdx(vW), dy = dFdy(vW);
+        float px = sqrt(abs(dx.x * dy.z - dx.z * dy.x)) + 1e-4; // ground metres per pixel
+        alpha = smoothstep(0.55, 1.5, vPw / px);
+      }
+      gl_FragColor = vec4(col, alpha);
     }`,
 })
 const sky = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 16), new THREE.ShaderMaterial({
@@ -263,6 +271,8 @@ const castMat = new THREE.MeshBasicMaterial({
 const flatMat = new THREE.ShaderMaterial({
   vertexShader: worldMat.vertexShader, fragmentShader: worldMat.fragmentShader, uniforms: worldMat.uniforms,
   side: THREE.DoubleSide, depthWrite: false,
+  // paint fades by alpha. transparent stays false (the mesh remains in the opaque pass, drawn by renderOrder), but a custom blend applies anyway.
+  blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.ZeroFactor,
 })
 const ORDER = { terrain: -0.95, ground: -0.9, flat: -0.8 }
 const lineMat = new THREE.LineBasicMaterial({ color: '#cfe8ff', transparent: true, opacity: 0.75, fog: true })
@@ -355,8 +365,8 @@ const postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)
 
 // ---------------------------------------------------------------- geometry helpers
 class Builder {
-  constructor() { this.pos = []; this.kind = []; this.shade = []; this.lines = [] }
-  tri(a, b, c, k, s) { this.pos.push(...a, ...b, ...c); this.kind.push(k, k, k); this.shade.push(s, s, s) }
+  constructor() { this.pos = []; this.kind = []; this.shade = []; this.pw = []; this.lines = []; this.pwv = 0 } // pwv: paint width (m) of what is drawn next, 0 = not paint
+  tri(a, b, c, k, s) { this.pos.push(...a, ...b, ...c); this.kind.push(k, k, k); this.shade.push(s, s, s); this.pw.push(this.pwv, this.pwv, this.pwv) }
   quad(a, b, c, d, k, s) { this.tri(a, b, c, k, s); this.tri(a, c, d, k, s) }
   polygon(ring, y, k, s, holes = []) {
     const v2 = (r) => r.map(([x, z]) => new THREE.Vector2(x, z)), all = [ring, ...holes].flat()
@@ -396,7 +406,7 @@ class Builder {
   }
   static concat(list) {
     const b = new Builder()
-    for (const l of list) { b.pos = b.pos.concat(l.pos); b.kind = b.kind.concat(l.kind); b.shade = b.shade.concat(l.shade); b.lines = b.lines.concat(l.lines) }
+    for (const l of list) { b.pos = b.pos.concat(l.pos); b.kind = b.kind.concat(l.kind); b.shade = b.shade.concat(l.shade); b.pw = b.pw.concat(l.pw); b.lines = b.lines.concat(l.lines) }
     return b
   }
   mesh(flat = false) {
@@ -404,6 +414,7 @@ class Builder {
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3))
     g.setAttribute('kind', new THREE.Float32BufferAttribute(this.kind, 1))
     g.setAttribute('shade', new THREE.Float32BufferAttribute(this.shade, 1))
+    g.setAttribute('pw', new THREE.Float32BufferAttribute(this.pw, 1))
     const grp = new THREE.Group(), m = new THREE.Mesh(g, flat ? flatMat : worldMat)
     if (flat) m.renderOrder = ORDER.flat
     grp.add(m)
@@ -475,27 +486,18 @@ function buildAirport(ap, withGround = true, extra = null, land = null) {
   const n = ground.geometry.attributes.position.count
   ground.geometry.setAttribute('kind', new THREE.Float32BufferAttribute(new Array(n).fill(0), 1))
   ground.geometry.setAttribute('shade', new THREE.Float32BufferAttribute(new Array(n).fill(0.5), 1))
+  ground.geometry.setAttribute('pw', new THREE.Float32BufferAttribute(new Array(n).fill(0), 1))
   ground.geometry.deleteAttribute('normal')
   grp.add(ground)
   }
-  const lights = [], roofs = roofGrid(), prisms = [], CLIP = withGround ? 4200 : Infinity
+  const lights = [], roofs = roofGrid(), prisms = [], CLIP = withGround ? 4200 : Infinity, taxis = [], aprons = [], roads = []
   ap.features.forEach((f, i) => {
     if (f.k === 'building' && Math.hypot(...f.p[0]) > CLIP) return
     const ring = f.closed ? f.p.slice(0, -1) : f.p
     switch (f.k) {
-      case 'apron': if (f.closed && ring.length > 2) L.apron.polygon(ring, 0.2, 5, rand(i)); break
-      case 'taxiway': L.taxi.ribbon(f.p, 23, 0.4, 4, 0.5); L.taxiLine.ribbon(f.p, 0.9, 0.55, 7); break
-      case 'runway': {
-        const w = Number(f.w) || 61
-        L.runway.ribbon(f.p, w, 0.7, 3, 0.5); L.runwayPaint.dashes(f.p, 1.2, 0.85, 10, 36, 24)
-        // edge lights every 60 m (only visible at night)
-        for (let s = 0; s < f.p.length - 1; s++) {
-          const [ax, az] = f.p[s], [bx, bz] = f.p[s + 1], L = Math.hypot(bx - ax, bz - az), nx = -(bz - az) / L, nz = (bx - ax) / L
-          for (let d = 0; d <= L; d += 60) for (const side of [-1, 1])
-            lights.push(ax + (bx - ax) * d / L + nx * side * w / 2, 1.5, az + (bz - az) * d / L + nz * side * w / 2)
-        }
-        break
-      }
+      case 'apron': if (f.closed && ring.length > 2) { L.apron.polygon(ring, 0.2, 5, rand(i)); aprons.push(ring) } break
+      case 'taxiway': taxis.push(f.p); break
+      case 'runway': break // merged by ref and drawn below (paintRunway)
       case 'parking_position': L.stand.ribbon(f.p, 0.6, 0.6, 7); break
       case 'terminal': if (f.closed && ring.length > 2) { const r = area(ring) < 0 ? [...ring].reverse() : ring, h = f.h > 8 ? f.h : 22; terminalBlock(b, r, h, rand(i)); roofs.mark(r, h); prisms.push([r, h]); rooftopPlant(b, r, h + 0.6, i) } break
       case 'hangar': case 'building': case 'tower': case 'office':
@@ -509,7 +511,7 @@ function buildAirport(ap, withGround = true, extra = null, land = null) {
   const inside = ([x, z], r) => { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) if ((r[i][1] > z) !== (r[j][1] > z) && x < ((r[j][0] - r[i][0]) * (z - r[i][1])) / (r[j][1] - r[i][1]) + r[i][0]) c = !c; return c }
   const centroid = (r) => [r.reduce((s, p) => s + p[0], 0) / r.length, r.reduce((s, p) => s + p[1], 0) / r.length]
   for (const [i, f] of (extra?.features || []).entries()) {
-    if (f.k === 'road') { if (Math.hypot(...f.line[0]) < CLIP) L.road.ribbon(f.line, f.w, 0.1, 4, 0.5); continue }
+    if (f.k === 'road') { if (Math.hypot(...f.line[0]) < CLIP && f.line.length > 1) roads.push(f); continue }
     if (f.k === 'jet_bridge') { // a raised tube along the way, a cab at the aircraft end on a wheeled leg
       const pts = f.line
       for (let j = 0; j < pts.length - 1; j++) prisms.push([b.box(pts[j], pts[j + 1], 3.2, 3.6, 6.4, 12, 12, 0.5), 6.4])
@@ -534,7 +536,7 @@ function buildAirport(ap, withGround = true, extra = null, land = null) {
     }
     const ring = open(f.ring), holes = f.holes.map(open)
     if (ring.length < 3 || Math.hypot(...ring[0]) > CLIP) continue
-    if (f.k === 'apron') L.apron.polygon(ring, 0.2, 5, 0.5, holes)
+    if (f.k === 'apron') { L.apron.polygon(ring, 0.2, 5, 0.5, holes); aprons.push(ring) }
     else if (f.k === 'parking' && !(f.n?.includes('Garage') || f.h !== 7)) L.parking.polygon(ring, 0.05, 5, 0.3, holes)
     else { // terminal / hangar / garage: extrude, unless it's a part already drawn from the way data
       if (prisms.some(([r]) => inside(centroid(ring), r))) continue
@@ -544,6 +546,11 @@ function buildAirport(ap, withGround = true, extra = null, land = null) {
       roofs.mark(r, h); prisms.push([r, h]); rooftopPlant(b, r, h + (f.k === 'terminal' ? 0.6 : 0), i + 7e4)
     }
   }
+  // roads, runways and taxiways with their markings (markings.js): flat layers, drawn in the order of L's keys
+  const runways = mergeRunways(ap.features)
+  paintRoads(L.road, roads)
+  for (const rw of runways) paintRunway(L, lights, rw)
+  paintTaxiways(L, taxis, runways, aprons)
   // Where the map data stops: the buildings were fetched for a box and clipped to a circle (CLIP). Outside it the
   // land is empty, so a cloud bank covers it from just past the last buildings (bankSd > 0 = outside).
   const bx = [Infinity, Infinity, -Infinity, -Infinity]
