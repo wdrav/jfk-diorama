@@ -88,6 +88,7 @@ scene.fog = new THREE.FogExp2('#fff', 0)
 const camera = new THREE.PerspectiveCamera(30, 1, 5, 600000)
 const controls = new OrbitControls(camera, canvas)
 controls.enableDamping = true
+controls.dampingFactor = 0.15 // the default 0.05 keeps gliding ~1 s after the pointer stops, which reads as lag
 controls.maxPolarAngle = Math.PI * 0.49
 const MAX_DIST = 7000, PAN_MARGIN = 700, MAX_REACH = 3600 // furthest zoom (m from the target, at a 30° lens), how far inside the data edge pans stop
 controls.maxDistance = MAX_DIST
@@ -249,7 +250,10 @@ scene.add(sky)
 
 // cast shadows: flattened shapes on the ground; the stencil test lets each pixel darken only once
 const castMat = new THREE.MeshBasicMaterial({
-  color: '#000', transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide, fog: true,
+  // forceSinglePass: three.js draws transparent DoubleSide materials twice (back, then front) and flags needsUpdate
+  // before each pass, re-resolving the shader program for every shadow mesh every frame (~800 lookups, the main
+  // cost of a frame). The shadows are flat and stencilled, so one pass draws the same thing.
+  color: '#000', transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, fog: true,
   stencilWrite: true, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc, stencilZPass: THREE.ReplaceStencilOp,
 })
 // Flat ground layers (ground, aprons, taxiways, runways, paint) are a few cm to 1 m apart. Depth-testing
@@ -278,7 +282,7 @@ class Ribbon {
     this.attrs = [['pA', this.pa, 3], ['pB', this.pb, 3], ['al', this.al, 2]].map(([n, a, c]) => { const t = new THREE.BufferAttribute(a, c).setUsage(THREE.DynamicDrawUsage); g.setAttribute(n, t); return t })
     g.setAttribute('corner', new THREE.BufferAttribute(cn, 2)); g.setIndex(new THREE.BufferAttribute(idx, 1)); g.setDrawRange(0, 0)
     this.mat = new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false, side: THREE.DoubleSide,
+      transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, // one pass: see castMat
       uniforms: { uColor: { value: new THREE.Color() }, uOp: { value: 1 }, uW: { value: width }, uRes: { value: trailRes } },
       vertexShader: `attribute vec3 pA; attribute vec3 pB; attribute vec2 corner; attribute vec2 al; uniform float uW; uniform vec2 uRes; varying float vA;
         void main() {
@@ -803,7 +807,7 @@ async function paintPlane(p, fleet, liveries) {
   if (!m || p.painted !== key || !fleet.list.includes(p)) return
   if (renderer.extensions.has('KHR_parallel_shader_compile')) await renderer.compileAsync(m, camera, scene) // compile off-thread
   else renderer.compile(m, camera, scene)
-  p.m.clear(); p.m.add(m)
+  p.m.clear(); p.m.add(m); p.spin = null // the model changed: find its rotors again
   p.m.userData.size = m.userData.size; p.m.userData.livery = m.userData
   if (p.a.ground) p.ref.y = p.groundY + m.userData.clearance
   castShadow(p, fleet.grp); fleet.lights.attach(p, m) // p.m.clear() dropped the old ones
@@ -1278,7 +1282,8 @@ function frame(now) {
     const d = camera.position.distanceTo(p.m.position), size = Math.max(p.m.userData.size, 28)
     const minPx = p.a.ground ? 14 : 20
     p.m.scale.setScalar(Math.max(1, (minPx * d * 2 * tanF) / (H * size)))
-    p.m.traverse((o) => o.userData.spin && (o.rotation.y += 0.5))
+    if (!p.spin) { p.spin = []; p.m.traverse((o) => o.userData.spin && p.spin.push(o)) } // rotors, found once per model
+    for (const o of p.spin) o.rotation.y += 0.5
     if (p.shadow) {
       const sun = STYLES[style].sun, cast = STYLES[style].cast && p.m.position.y < 900
       p.shadow.visible = !!cast
