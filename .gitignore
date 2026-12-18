@@ -24,3 +24,8 @@ PLAN.md
 
 # Local backups of the vendored library from before it became a submodule
 vendor/*.local-backup/
+
+# Cloudflare build output and local state
+dist/
+.wrangler/
+worker/stands.json

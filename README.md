@@ -135,13 +135,31 @@ docs/images/           README images
   start-up smooth.
 - **No build step.** The browser loads the ES modules directly.
 
-## Deploying (planned, not done)
+## Deploying (Cloudflare Workers)
 
-The page is static files, so any static host can serve it (for example GitHub Pages or Cloudflare Pages).
-The part that needs a server is `/api/live`, because neither ADS-B feed sends CORS headers. The plan is a small
-Cloudflare Worker that does what `serve.py` does now. It would poll adsb.fi and adsb.lol, merge by hex, cache for
-a few seconds so the feeds only ever see one client, and add CORS headers. Moving the parked-plane memory into the
-Worker (KV or a Durable Object) is also planned. None of this exists yet.
+The site runs on Cloudflare Workers: the page is served as static assets, and `worker/index.js` ports `serve.py`'s
+`/api/live` and `/api/tracks` (neither ADS-B feed sends CORS headers, so the browser can't ask them directly).
+
+- **Static assets:** `scripts/build_site.sh` builds `dist/` from `demo/`, replacing the `demo/ol` symlink with only
+  the parts of Open Liveries the page loads (about 630 files, 18 MB), plus `_headers` for caching.
+- **One Durable Object (`Feed`)** handles all API calls, so every visitor shares one feed poll (cached 4 s, inside
+  adsb.fi's 1 request/second limit), one parked-plane memory and one set of tracks. Both are saved to its storage.
+- **Tracks:** while anyone has visited in the last 15 minutes, an alarm samples the feeds every 5 s, so paths keep
+  growing between page loads. With no visitors it stops polling.
+
+```bash
+scripts/build_site.sh                 # build dist/ and worker/stands.json
+npx wrangler dev                      # local test on http://localhost:8787 (Cloudflare's runtime, no login needed)
+npx wrangler login                    # once
+npx wrangler deploy                   # publish to https://tiny-jfk.<your-subdomain>.workers.dev
+```
+
+For your own domain: add it to your Cloudflare account (or buy it through Cloudflare Registrar), then uncomment the
+`routes` line in `wrangler.jsonc` with your domain and run `npx wrangler deploy` again.
+
+**Costs:** each open tab polls `/api/live` every 5 s, about 720 requests an hour. The Workers free plan allows
+100,000 requests a day (roughly 130 viewer-hours); the $5/month paid plan allows 10 million a month.
+`serve.py` stays the local development server; keep the two in step.
 
 ## Roadmap
 
@@ -150,7 +168,6 @@ These are ideas from research. None of them is built.
 - A high-resolution baked ground texture with real markings from OSM, instead of flat polygons.
 - Instanced cars on the highways around the airport.
 - Apron vehicles (tugs, fuel trucks, buses).
-- A Cloudflare Worker for `/api/live` and a public deployment.
 - Gate and schedule data for planes whose transponders are off at the gate. FlightAware AeroAPI is too expensive
   to poll often. AeroDataBox's free plan (400 units a month, one call covers 12 hours of arrivals and departures with
   gates) could refresh it when the page opens.
