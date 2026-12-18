@@ -51,6 +51,8 @@ You need Python 3 and a modern browser. The server uses only the standard librar
 you need internet access.
 
 ```bash
+git clone https://github.com/wdrav/tiny-jfk && cd tiny-jfk
+scripts/setup.sh          # fetches Open Liveries (submodule) and applies our small patch
 python3 scripts/serve.py
 # open http://localhost:8765/
 ```
@@ -113,10 +115,11 @@ demo/                  The web app (static files)
 scripts/
   serve.py             Static server + /api/live + parked-plane memory
   fetch_data.py        Data baking (OSM, terrain, plane snapshot)
+  setup.sh             Fetches Open Liveries and applies patches/open-liveries.patch
   shot.sh, shots.sh, probe.sh   Headless-Chrome helpers
-vendor/open-liveries/  Vendored copy of Open Liveries (see Credits)
+vendor/open-liveries/  Open Liveries as a git submodule, pinned to upstream commit bba46d6 (see Credits)
+patches/               Our two small changes to Open Liveries (faster outline lookups, lower-detail fuselage)
 docs/images/           README images
-PLAN.md                Research notes and decisions
 ```
 
 ## How it works
@@ -148,7 +151,9 @@ These are ideas from research. None of them is built.
 - Instanced cars on the highways around the airport.
 - Apron vehicles (tugs, fuel trucks, buses).
 - A Cloudflare Worker for `/api/live` and a public deployment.
-- Gate and schedule data to label parked planes (see `PLAN.md` for the options and costs).
+- Gate and schedule data for planes whose transponders are off at the gate. FlightAware AeroAPI is too expensive
+  to poll often. AeroDataBox's free plan (400 units a month, one call covers 12 hours of arrivals and departures with
+  gates) could refresh it when the page opens.
 
 ## Credits and licences
 
@@ -162,7 +167,7 @@ The third-party data and code below keep their own licences.
 | What | Source | Licence / terms |
 |---|---|---|
 | Map data | © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, via Overpass | [ODbL 1.0](https://opendatacommons.org/licenses/odbl/). The baked files in `demo/data/` are derived from it, so keep the attribution "Map data © OpenStreetMap contributors". |
-| Liveries and aircraft shapes | [Open Liveries](https://github.com/majonesmax/open-liveries) by Matt Jones, vendored in `vendor/open-liveries/` | Data: CC0 1.0 (`LICENSE-DATA`). Code: MIT (`LICENSE`). Our local changes are marked `tiny-skyline patch` in `examples/svg-viewer/js/three/measured-model.js`. Airline names, logos and liveries may still be trademarks of their owners. |
+| Liveries and aircraft shapes | [Open Liveries](https://github.com/majonesmax/open-liveries) by Matt Jones, a git submodule in `vendor/open-liveries/` pinned to commit `bba46d6` | Data: CC0 1.0 (`LICENSE-DATA`). Code: MIT (`LICENSE`). Our two local changes are in `patches/open-liveries.patch` (applied by `scripts/setup.sh`) and are marked `tiny-skyline patch` in `examples/svg-viewer/js/three/measured-model.js`. Airline names, logos and liveries may still be trademarks of their owners. |
 | Live aircraft positions | [adsb.fi](https://adsb.fi) open data | Personal, non-commercial use only. The rate limit is 1 request per second. Cite and link adsb.fi. |
 | Live aircraft positions | [adsb.lol](https://www.adsb.lol) | ODbL 1.0. Attribute adsb.lol. |
 | Routes | [adsbdb.com](https://www.adsbdb.com) | Free API. Check their terms before heavy use. |

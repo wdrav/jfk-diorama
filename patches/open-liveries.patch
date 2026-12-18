@@ -1,0 +1,26 @@
+diff --git a/examples/svg-viewer/js/three/measured-model.js b/examples/svg-viewer/js/three/measured-model.js
+index a9bdabe..5574403 100644
+--- a/examples/svg-viewer/js/three/measured-model.js
++++ b/examples/svg-viewer/js/three/measured-model.js
+@@ -59,8 +59,11 @@ function smoothEngine(e) {
+     };
+ }
+ /** b at a along a line of [a, b] points, held level beyond its ends. */
++// tiny-skyline patch: sort each line once (at() is called thousands of times per model)
++const sortedLines = new WeakMap();
+ function at(line, a) {
+-    const sorted = [...line].sort((p, q) => p[0] - q[0]);
++    let sorted = sortedLines.get(line);
++    if (!sorted) sortedLines.set(line, (sorted = [...line].sort((p, q) => p[0] - q[0])));
+     const first = sorted[0];
+     const last = sorted.at(-1);
+     if (!first || !last)
+@@ -320,7 +323,7 @@ export function buildMeasuredAircraft(scheme, shape, textures, options = {}) {
+             return new THREE.Vector3(x, h, l);
+         }
+         return new THREE.Vector3(x, c < 0 ? withHump(x, lateral, y) : y, lateral);
+-    }, [400, hump ? 384 : fairing ? 192 : 96], new THREE.Vector3(0, 0, 1), 
++    }, [Math.round(400 * (options.detail ?? 1)), Math.round((hump ? 384 : fairing ? 192 : 96) * (options.detail ?? 1))], new THREE.Vector3(0, 0, 1), // tiny-skyline patch: options.detail 
+     // Where the deck lifts the surface, the texture follows the height: a point takes the row the main tube has at
+     // that height (the crown's above it), so the deck's sides wear the paint and windows at their height, unstretched,
+     // and the texture runs on into the tube's. Elsewhere this gives each point's own row.

@@ -1,0 +1,4 @@
+[submodule "vendor/open-liveries"]
+	path = vendor/open-liveries
+	url = https://github.com/majonesmax/open-liveries
+	ignore = dirty
