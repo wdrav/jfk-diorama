@@ -878,6 +878,9 @@ const terminalSigns = (() => {
 // saved snapshot plays on a 2-minute loop.
 const LIVE_URL = params.get('live') ?? './api/live', POLL_MS = 5000
 async function poll() {
+  // A hidden tab (another tab in front, window minimised) doesn't poll: each poll is a billed Worker request, and
+  // nobody is watching. It resumes at once when the tab is shown again.
+  if (document.hidden && fleet.data) { poll.paused = true; return }
   try {
     const r = await fetch(LIVE_URL, { cache: 'no-store' })
     if (!r.ok) throw new Error(r.status)
@@ -889,6 +892,7 @@ async function poll() {
   }
   setTimeout(poll, poll.fails > 3 ? 30000 : POLL_MS)
 }
+document.addEventListener('visibilitychange', () => { if (!document.hidden && poll.paused) { poll.paused = false; poll() } })
 // Tracks so far, from the server's memory, so a reload doesn't lose them. Optional: no endpoint (static hosting) -> we just record from now.
 async function loadTracks() {
   try {
