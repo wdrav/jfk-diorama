@@ -164,7 +164,10 @@ export function createTraffic(world, features, apFeatures, opts = {}) {
 
     // ------------------------------------------------------------ road graph
     const ways = features.filter((f) => f.k === 'road' && DRIVE.has(f.hw) && !f.tunnel && f.line.length > 1 && f.nodes?.length === f.line.length && Math.hypot(...f.line[0]) < 4200)
-    const terms = apFeatures.filter((f) => f.k === 'terminal' && f.p?.length).map((f) => { const n = f.p.length; return [f.p.reduce((s, q) => s + q[0], 0) / n, f.p.reduce((s, q) => s + q[1], 0) / n] })
+    const terms = [
+      ...apFeatures.filter((f) => f.k === 'terminal' && f.p?.length).map((f) => f.p),
+      ...features.filter((f) => f.k === 'terminal' && f.ring?.length).map((f) => f.ring),
+    ].map((p) => { const n = p.length; return [p.reduce((s, q) => s + q[0], 0) / n, p.reduce((s, q) => s + q[1], 0) / n] })
     // ---- keep cars off the tarmac. Excluded from the graph: segments lying on aprons/taxiways/runways, and airside service roads
     // (OSM highway=service carries no airside tag and the aerodrome boundary isn't in the data, so: service ways mostly within
     // 40 m of pavement; whole service-road networks that are mostly such ways; service roads far from the terminals that
@@ -189,11 +192,10 @@ export function createTraffic(world, features, apFeatures, opts = {}) {
       for (const c of comps.values()) if (c.ex / c.ws.length >= 0.25 || (!c.pub && c.ex >= 1)) for (const w of c.ws) air.add(w)
       for (const w of isAir) air.add(w)
       // surrounded by pavement (>= 11 of 16 directions hit it within 360 m) and not near a terminal: airside
-      const TC = apFeatures.filter((f) => f.k === 'terminal' && f.p?.length).map((f) => { const n = f.p.length; return [f.p.reduce((s, q) => s + q[0], 0) / n, f.p.reduce((s, q) => s + q[1], 0) / n] })
       for (const w of svc) {
         if (air.has(w)) continue
         const m = w.line[w.line.length >> 1]
-        if (TC.some((t) => Math.hypot(t[0] - m[0], t[1] - m[1]) < 450)) continue
+        if (terms.some((t) => Math.hypot(t[0] - m[0], t[1] - m[1]) < 450)) continue
         let hit = 0
         for (let a = 0; a < 16; a++) { const cx = Math.cos(a * Math.PI / 8), cz = Math.sin(a * Math.PI / 8); for (let r = 12; r <= 360; r += 12) if (pave(m[0] + cx * r, m[1] + cz * r) < 2) { hit++; break } }
         if (hit >= 11) air.add(w)
@@ -218,7 +220,7 @@ export function createTraffic(world, features, apFeatures, opts = {}) {
         if (!mw && !link && !w.bridge && frac(densify(pts, 6))[0] > 0.5) { airside.pavement++; airside.segments++; continue } // lies on an apron / taxiway / runway
         const mid = pts[pts.length >> 1], inTerm = terms.some((t) => Math.hypot(t[0] - mid[0], t[1] - mid[1]) < 430)
         let cat = mw && !link ? 0 : link ? 0 : /^(primary|secondary|tertiary|unclassified)/.test(w.hw) ? 1 : 2
-        if (cat >= 1 && inTerm && (w.hw === 'service' || w.hw === 'unclassified' || w.hw === 'residential')) cat = 3
+        if (inTerm && (w.hw === 'service' || w.hw === 'unclassified' || w.hw === 'residential' || w.hw === 'motorway_link')) cat = 3
         if (cat === 2 && w.oneway && (w.nl || 0) >= 3) cat = 3
         const e0 = {}
         for (const dir of dirs) {
@@ -433,9 +435,9 @@ export function createTraffic(world, features, apFeatures, opts = {}) {
         const i = recycle++ % N
         if (alive[i] && !dying[i] && Math.random() < 0.12) { const e = E[eid[i]]; if (e.rho < e.rho0 * 0.5 && !inView(PX[i], PZ[i], 0.3)) die(i) }
       }
-      // keep the population up (a few per frame)
+      // keep the population up (a few per frame; allow spawning in view during the first second so central terminals start populated)
       const want = Math.min(N, CAP)
-      for (let n = 0, m = nAlive < want * 0.9 ? 20 : 4; n < m && nAlive < want; n++) if (!spawn(false)) break
+      for (let n = 0, m = nAlive < want * 0.9 ? 20 : 4; n < m && nAlive < want; n++) if (!spawn(frameNo <= 40)) break
     }
 
     // ------------------------------------------------------------ render
