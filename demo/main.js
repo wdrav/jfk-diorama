@@ -5,6 +5,7 @@ import { buildAircraft, dims } from './aircraft.js'
 import { createClouds, MAX_SHADOWS } from './clouds.js'
 import { createLiveries } from './liveries.js'
 import { createPlaneLights } from './planelights.js'
+import { createTraffic } from './traffic.js'
 import { paintRoads, paintRunway, paintTaxiways, mergeRunways } from './markings.js'
 import { createMiniMap, distanceKm } from './minimap.js'
 
@@ -81,6 +82,7 @@ const STYLES = {
 }
 
 // ---------------------------------------------------------------- renderer + world shader
+const TOUCH = matchMedia('(hover: none) and (pointer: coarse)').matches // phones and tablets: cheaper rendering, touch hints
 const canvas = $('#c')
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, preserveDrawingBuffer: params.has('probe') })
 renderer.outputColorSpace = THREE.LinearSRGBColorSpace
@@ -99,6 +101,8 @@ controls.screenSpacePanning = false   // panning slides along the ground instead
 controls.zoomSpeed = 1.4
 controls.listenToKeyEvents(window)    // arrow keys pan
 controls.keyPanSpeed = 25
+controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN } // one finger orbits, two fingers pan + pinch-zoom
+if (params.has('debug')) { window.__cam = camera; window.__controls = controls }
 const sunLight = new THREE.DirectionalLight('#fff', 1)
 const hemi = new THREE.HemisphereLight('#fff', '#888', 1)
 scene.add(sunLight, hemi)
@@ -334,12 +338,13 @@ scene.add(trails.solid.mesh, trails.amb.mesh)
 const TRAIL_WIN = 75, TRAIL_FADE = 2600, HIST_CAP = 2400, LOST_KEEP = 600, TRAIL_UP = 3, HIST_BEAT = 60, HS = 5
 
 // ---------------------------------------------------------------- post-processing (pixelation, dither, tilt-shift, grade)
-const rtSmooth = new THREE.WebGLRenderTarget(1, 1, { samples: 4, stencilBuffer: true })
+const rtSmooth = new THREE.WebGLRenderTarget(1, 1, { samples: TOUCH ? 2 : 4, stencilBuffer: true })
 const rtPixel = new THREE.WebGLRenderTarget(1, 1, { samples: 0, stencilBuffer: true, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter })
 const post = new THREE.ShaderMaterial({
   uniforms: { t: { value: null }, res: { value: new THREE.Vector2() }, posterize: { value: 0 }, dither: { value: 0 }, tilt: { value: 0 }, sat: { value: 1 }, vignette: { value: 0 } },
   vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
   fragmentShader: /* glsl */ `
+    #define TAPS ${TOUCH ? 2 : 3}
     uniform sampler2D t; uniform vec2 res; uniform float posterize, dither, tilt, sat, vignette; varying vec2 vUv;
     float bayer(vec2 p) {
       int i = int(mod(p.x, 4.0)) + 4 * int(mod(p.y, 4.0));
@@ -350,8 +355,8 @@ const post = new THREE.ShaderMaterial({
       vec3 c = vec3(0.0);
       if (tilt > 0.0) {
         float r = tilt * smoothstep(0.1, 0.45, abs(vUv.y - 0.5)) * 3.0;
-        for (int i = -3; i <= 3; i++) for (int j = -3; j <= 3; j++) c += texture2D(t, vUv + vec2(i, j) * r / res).rgb;
-        c /= 49.0;
+        for (int i = -TAPS; i <= TAPS; i++) for (int j = -TAPS; j <= TAPS; j++) c += texture2D(t, vUv + vec2(i, j) * r * (3.0 / float(TAPS)) / res).rgb;
+        c /= float((2 * TAPS + 1) * (2 * TAPS + 1));
       } else c = texture2D(t, vUv).rgb;
       float l = dot(c, vec3(0.299, 0.587, 0.114)); c = mix(vec3(l), c, sat);
       if (posterize > 0.0) { c += dither * bayer(floor(vUv * res)) / posterize; c = floor(c * posterize + 0.5) / posterize; }
@@ -848,6 +853,7 @@ let style = STYLES[params.get('style')] ? params.get('style') : 'sunrise'
 let liveriesLib = null, selected = null, down = null
 const fleet = createFleet(jfkWorld, standSnapper(jAp))
 jfkWorld.add(fleet.grp)
+const traffic = createTraffic(jfkWorld, jExtra.features, jAp.features); jfkWorld.add(traffic.grp)
 const GEO = { origin: jAp.origin, airport: 'JFK', name: 'JFK' }
 const HOME = { pos: [850, 650, 100], target: [250, 0, -520] } // JetBlue's T5 from the south-east
 const worlds = [jfkWorld]
@@ -975,10 +981,56 @@ function meta() {
     : `Snapshot from ${new Date(d.captured * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })} (live feed unavailable), looping`
   $('#meta').innerHTML = `${status}<br>${n} aircraft (${air} airborne, ${n - air} on the ground${ghosts ? `, ${ghosts} remembered` : ''})<br>` +
     (fleet.live ? '<span class="note">Many planes switch their transponder off at the gate. Faded labels are planes last heard parked there; gates fill in as planes arrive.</span><br>' : '') +
-    `Aircraft: <a href="https://adsb.fi">adsb.fi</a> + <a href="https://adsb.lol">adsb.lol</a> · Routes: <a href="https://www.adsbdb.com">adsbdb</a> · Liveries: <a href="https://github.com/majonesmax/open-liveries">Open Liveries</a> · Map © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors · Water: <a href="https://registry.opendata.aws/terrain-tiles/">AWS Terrain Tiles</a>` +
+    `Aircraft: <a href="https://adsb.fi">adsb.fi</a> + <a href="https://adsb.lol">adsb.lol</a> · Routes: <a href="https://www.adsbdb.com">adsbdb</a> · Liveries: <a href="https://github.com/majonesmax/open-liveries">Open Liveries</a> · Cars: <a href="https://kenney.nl/assets/car-kit">Kenney</a> (CC0) · Map © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors · Water: <a href="https://registry.opendata.aws/terrain-tiles/">AWS Terrain Tiles</a>` +
     `<br><span class="note">Inspired by <a href="https://tinysfo.com">Tiny SFO</a> by <a href="https://eliot.sh">Eliot Hertenstein</a> (<a href="https://twitter.com/eiioth">@eiioth</a>)</span>`
 }
 setInterval(meta, 1000)
+// the title bar's live dot (and, on desktop, a short status) stay visible while the menu is collapsed
+function statusDot() {
+  const ago = Math.round(performance.now() / 1000 - fleet.updated), bad = !fleet.live || poll.fails
+  $('#dot').className = 'dot ' + (!fleet.live ? '' : poll.fails ? 'warn' : 'live')
+  $('#stat').textContent = fleet.live ? (poll.fails ? 'Reconnecting…' : `Live · ${ago < 2 ? 'just now' : ago + ' s ago'}`) : 'Snapshot'
+  $('#menu-toggle').setAttribute('aria-label', `JFK Diorama menu. ${bad ? 'Not live' : 'Live'}`)
+}
+setInterval(statusDot, 1000); statusDot()
+
+// ---------------------------------------------------------------- menu, sheet, hint, touch quirks
+{
+  const panel = $('#panel'), toggle = $('#menu-toggle')
+  const canHover = matchMedia('(hover: hover) and (pointer: fine)')
+  let hoverT = 0, pinned = false
+  const setOpen = (o) => { panel.classList.toggle('open', o); toggle.setAttribute('aria-expanded', String(o)); if (!o) pinned = false }
+  const later = (o, ms) => { clearTimeout(hoverT); hoverT = setTimeout(() => setOpen(o), ms) }
+  // desktop: drops down on hover (short delays so a passing mouse doesn't flicker) and on keyboard focus; a click pins it
+  panel.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse' && canHover.matches) later(true, 120) })
+  panel.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse' && canHover.matches && !pinned && !panel.contains(document.activeElement?.matches(':focus-visible') ? document.activeElement : null)) later(false, 350) })
+  panel.addEventListener('focusin', (e) => { if (e.target.matches(':focus-visible')) { clearTimeout(hoverT); setOpen(true) } })
+  panel.addEventListener('focusout', (e) => { if (!panel.contains(e.relatedTarget) && !pinned && !panel.matches(':hover')) later(false, 150) })
+  toggle.addEventListener('click', () => {
+    clearTimeout(hoverT)
+    if (canHover.matches) { pinned = !panel.classList.contains('open') || !pinned; setOpen(pinned) } else setOpen(!panel.classList.contains('open'))
+  })
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && panel.classList.contains('open')) { setOpen(false); toggle.focus() } })
+  // touch: tapping outside closes it, and so does choosing an art style
+  document.addEventListener('pointerdown', (e) => { if (!canHover.matches && !panel.contains(e.target)) setOpen(false) })
+  $('#styles').addEventListener('click', () => { if (!canHover.matches) setOpen(false) })
+
+  // bottom sheet controls (phones)
+  const flight = $('#flight')
+  $('#sheet-close').onclick = deselect
+  $('#map-toggle').onclick = (e) => { const off = flight.classList.toggle('nomap'); e.currentTarget.setAttribute('aria-pressed', String(!off)); if (!off) minimap.redraw() }
+
+  // hint text matches the device; on touch it fades after a while
+  const hint = $('#hint')
+  if (TOUCH) { hint.textContent = 'Drag to rotate · Two fingers to move and zoom · Tap a plane'; setTimeout(() => hint.classList.add('gone'), 9000) }
+
+  // keep the page from scrolling, rubber-banding or zooming under the 3D view (iOS Safari ignores user-scalable=no)
+  for (const t of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(t, (e) => e.preventDefault())
+  document.addEventListener('touchmove', (e) => { if (!e.target.closest?.('#menu-inner, #info') || e.touches.length > 1) e.preventDefault() }, { passive: false })
+  let lastEnd = 0
+  document.addEventListener('touchend', (e) => { const n = Date.now(); if (n - lastEnd < 350 && !e.target.closest?.('input, button, a')) e.preventDefault(); lastEnd = n }, { passive: false })
+  document.addEventListener('contextmenu', (e) => { if (TOUCH) e.preventDefault() })
+}
 
 function ui() {
   $('#styles').replaceChildren(...Object.entries(STYLES).map(([k, s]) => btn(s.label, k === style, () => applyStyle(k))))
@@ -986,7 +1038,7 @@ function ui() {
 function btn(t, on, fn) { const b = document.createElement('button'); b.textContent = t; b.className = on ? 'on' : ''; b.onclick = fn; return b }
 
 function resize() {
-  const w = innerWidth, h = innerHeight, dpr = Math.min(devicePixelRatio, 2), px = pixel
+  const w = innerWidth, h = innerHeight, dpr = Math.min(devicePixelRatio, TOUCH ? 1.5 : 2), px = pixel
   renderer.setPixelRatio(1); renderer.setSize(Math.floor(w * dpr), Math.floor(h * dpr), false)
   const rt = px > 1 ? rtPixel : rtSmooth
   // pixel styles: one texel = `px` CSS pixels, regardless of the screen's density
@@ -1008,11 +1060,13 @@ const zoomBy = (f) => flyTo(controls.target, camera.position.distanceTo(controls
 const resetView = () => { if (following) following = false; goHome() }
 let following = false
 // double-click: fly in on the spot under the pointer (the ground at the target's height)
-canvas.addEventListener('dblclick', (e) => {
-  ray.setFromCamera(new THREE.Vector2((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1), camera)
+function zoomInAt(x, y) {
+  ray.setFromCamera(new THREE.Vector2((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1), camera)
   const hit = ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -controls.target.y), new THREE.Vector3())
   if (hit) flyTo(hit, camera.position.distanceTo(controls.target) * 0.4)
-})
+}
+let lastDoubleTap = 0
+canvas.addEventListener('dblclick', (e) => { if (performance.now() - lastDoubleTap > 600) zoomInAt(e.clientX, e.clientY) }) // touch double-taps are handled below
 addEventListener('keydown', (e) => {
   if (e.target.closest?.('input, textarea')) return
   if (e.key === '+' || e.key === '=') zoomBy(0.6)
@@ -1158,10 +1212,27 @@ function updateHover() { // once per frame at most
   setHover(pickPlane(...hoverAt)); hoverAt = null
 }
 
-canvas.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; dragging = true; canvas.style.cursor = 'grabbing' })
-addEventListener('pointerup', () => { dragging = false; canvas.style.cursor = hovered ? 'pointer' : '' })
+// A tap is one pointer that goes down and up within a few px and < 500 ms; a second finger (pinch/pan) cancels it.
+const touches = new Set()
+let multi = false, downAt = 0, lastTap = null
+canvas.addEventListener('pointerdown', (e) => {
+  touches.add(e.pointerId); if (touches.size > 1) multi = true
+  down = multi ? null : [e.clientX, e.clientY]; downAt = performance.now()
+  dragging = true; canvas.style.cursor = 'grabbing'
+})
+addEventListener('pointerup', (e) => { touches.delete(e.pointerId); if (!touches.size) multi = false; dragging = false; canvas.style.cursor = hovered ? 'pointer' : '' })
+addEventListener('pointercancel', (e) => { touches.delete(e.pointerId); if (!touches.size) multi = false; down = null; dragging = false })
 canvas.addEventListener('pointerup', (e) => {
-  if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) return
+  const slop = e.pointerType === 'mouse' ? 4 : 10
+  if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > slop) return
+  if (e.pointerType !== 'mouse') {
+    if (performance.now() - downAt > 500) return // a long press is not a tap
+    const now = performance.now()
+    if (lastTap && now - lastTap.t < 350 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 30) { // double-tap: zoom in like a double-click
+      lastTap = null; lastDoubleTap = now; zoomInAt(e.clientX, e.clientY); return
+    }
+    lastTap = { t: now, x: e.clientX, y: e.clientY }
+  }
   const p = pickPlane(e.clientX, e.clientY)
   if (p) select(p); else deselect()
 })
@@ -1286,6 +1357,7 @@ function frame(now) {
   const H = innerHeight, nowS = now / 1000
   const tanF = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))
   fleet.lights.tick((now - t0) / 1000, (pixel > 1 ? rtPixel : rtSmooth).height)
+  traffic.tick(now, camera, S, (pixel > 1 ? rtPixel : rtSmooth).height)
   fleet.list.forEach((p) => {
     fleet.position(p, nowS, p.m.position)
     let dy = p.yaw - p.m.rotation.y; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); p.m.rotation.y += dy * 0.08 // turn smoothly

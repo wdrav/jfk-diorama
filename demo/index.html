@@ -2,19 +2,42 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<meta name="theme-color" content="#a9cbd6" />
 <title>JFK Diorama</title>
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; font: 13px/1.4 system-ui, sans-serif; background: #a9cbd6; color: #1d2733; }
-  canvas#c { position: fixed; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; cursor: grab; }
-  #panel { position: fixed; left: 12px; top: 12px; width: 270px; background: rgb(255 255 255 / .88); backdrop-filter: blur(8px);
-           border-radius: 14px; padding: 12px 14px; box-shadow: 0 4px 24px rgb(0 0 0 / .15); }
-  #panel h1 { font-size: 16px; margin: 0 0 8px; }
+  html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; font: 13px/1.4 system-ui, sans-serif; background: #a9cbd6; color: #1d2733;
+               -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+  body { position: fixed; inset: 0; width: 100%; }
+  :root { --sl: env(safe-area-inset-left, 0px); --sr: env(safe-area-inset-right, 0px); --st: env(safe-area-inset-top, 0px); --sb: env(safe-area-inset-bottom, 0px); }
+  canvas#c { position: fixed; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  #panel { position: fixed; left: calc(12px + var(--sl)); top: calc(12px + var(--st)); z-index: 5; width: 270px; max-width: calc(100vw - 24px - var(--sl) - var(--sr));
+           background: rgb(255 255 255 / .88); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); border-radius: 14px;
+           box-shadow: 0 4px 24px rgb(0 0 0 / .15); overflow: hidden; touch-action: manipulation; }
+  #menu-toggle { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; width: 100%; padding: 10px 14px; cursor: pointer;
+                 font: 700 16px/1.2 system-ui, sans-serif; color: inherit; min-height: 44px; }
+  #menu-toggle:focus-visible { outline: 2px solid #1d2733; outline-offset: -3px; border-radius: 14px; }
+  #menu-toggle .ttl { flex: 1; }
+  #menu-toggle .stat { font: 500 11.5px/1 system-ui, sans-serif; color: #5b6875; white-space: nowrap; }
+  #menu-toggle .dot { width: 9px; height: 9px; border-radius: 50%; background: #9aa5b0; flex: none; }
+  #menu-toggle .dot.live { background: #1a9b4b; box-shadow: 0 0 0 0 rgb(26 155 75 / .5); animation: pulse 2.4s infinite; }
+  #menu-toggle .dot.warn { background: #e0922a; }
+  @keyframes pulse { 70% { box-shadow: 0 0 0 6px rgb(26 155 75 / 0); } 100% { box-shadow: 0 0 0 0 rgb(26 155 75 / 0); } }
+  #menu-toggle .chev { width: 16px; height: 16px; flex: none; transition: transform .25s; }
+  #panel.open #menu-toggle .chev { transform: rotate(180deg); }
+  #menu-body { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows .28s ease, visibility 0s .28s; }
+  #panel.open #menu-body { grid-template-rows: 1fr; visibility: visible; transition: grid-template-rows .28s ease, visibility 0s; }
+  #menu-inner { min-height: 0; overflow: hidden; padding: 0 14px; overscroll-behavior: contain; }
+  #panel.open #menu-inner { overflow-y: auto; max-height: calc(100vh - 90px - var(--st) - var(--sb)); max-height: calc(100dvh - 90px - var(--st) - var(--sb)); touch-action: pan-y; padding-bottom: 12px; }
+  #menu-inner > h2:first-child { margin-top: 2px; }
+  #panel a { color: inherit; }
+  @media (prefers-reduced-motion: reduce) { #menu-body, #menu-toggle .chev { transition: none; } #menu-toggle .dot.live { animation: none; } }
   #panel h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: #5b6875; margin: 12px 0 6px; }
   .row { display: flex; flex-wrap: wrap; gap: 6px; }
   button { font: inherit; border: 1px solid #cfd8de; background: #fff; border-radius: 8px; padding: 4px 9px; cursor: pointer; }
   button.on { background: #1d2733; color: #fff; border-color: #1d2733; }
   #meta { color: #5b6875; font-size: 12px; margin-top: 10px; }
+  #panel button.on:focus-visible, #panel button:focus-visible { outline: 2px solid #1d2733; outline-offset: 2px; }
   #flight { position: fixed; left: 12px; bottom: 48px; display: flex; height: 256px; max-width: calc(100vw - 90px); z-index: 3;
             background: rgb(255 255 255 / .92); backdrop-filter: blur(8px); border-radius: 14px; overflow: hidden;
             box-shadow: 0 4px 24px rgb(0 0 0 / .2); opacity: 0; transform: translateY(12px); pointer-events: none;
@@ -53,6 +76,41 @@
   #hint { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); font-size: 12px; color: #1d2733; padding: 5px 10px;
           border-radius: 999px; background: rgb(255 255 255 / .75); backdrop-filter: blur(6px); white-space: nowrap; pointer-events: none; }
   .night #hint, .blueprint #hint { background: rgb(10 20 40 / .6); color: #e6eefc; }
+  #flight-ctl { display: none; }
+  /* ---- phones and tablets (touch, no hover): compact menu, bottom sheet, zoom buttons up top ---- */
+  @media (hover: none) and (pointer: coarse), (max-width: 700px) {
+    #panel { width: auto; min-width: 0; max-width: min(320px, calc(100vw - 88px - var(--sl) - var(--sr))); }
+    #panel:not(.open) { width: 210px; }
+    #panel { transition: width .28s ease; }
+    #panel.open { width: min(320px, calc(100vw - 88px - var(--sl) - var(--sr))); }
+    #menu-toggle .stat { display: none; }
+    #panel button { padding: 7px 11px; }
+    #zoom { right: calc(12px + var(--sr)); top: calc(12px + var(--st)); bottom: auto; }
+    #zoom button { width: 44px; height: 44px; }
+    #flight { left: 0; right: 0; bottom: 0; max-width: none; height: auto; max-height: 34vh; max-height: 34dvh; min-height: 150px; border-radius: 16px 16px 0 0;
+              padding: 0 var(--sr) var(--sb) var(--sl); transform: translateY(24px); touch-action: pan-y; }
+    #flight.on { transform: none; }
+    #info { flex: 1; width: auto; min-width: 0; padding: 12px 40px 12px 14px; max-height: 34dvh; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+    #minimap { width: 42%; max-width: 190px; flex: none; }
+    #flight.nomap #minimap { display: none !important; }
+    #flight-ctl { display: flex; position: absolute; top: 6px; right: calc(6px + var(--sr)); gap: 2px; z-index: 2; }
+    #flight-ctl button { width: 32px; height: 32px; padding: 0; border-radius: 16px; line-height: 1; font-size: 15px; background: rgb(255 255 255 / .85); }
+    #flight.on ~ #hint { opacity: 0; }
+    #hint { bottom: calc(10px + var(--sb)); white-space: normal; text-align: center; width: max-content; max-width: calc(100vw - 32px); transition: opacity .6s; }
+    #hint.gone { opacity: 0; }
+    .lbl { font-size: 9px; padding: 2px 3px; }
+    .tlbl { font-size: 10px; padding: 3px 6px; }
+    .tlbl small { font-size: 8px; }
+  }
+  @media (orientation: landscape) and (max-height: 520px) {
+    #flight { right: auto; width: min(560px, calc(100vw - 80px - var(--sl) - var(--sr))); border-radius: 16px 16px 0 0; left: var(--sl); max-height: 48vh; max-height: 48dvh; min-height: 130px; padding-left: 0; }
+    #info { max-height: 48dvh; }
+    #panel.open #menu-inner { max-height: calc(100dvh - 76px - var(--st) - var(--sb)); }
+  }
+  @media (hover: hover) and (pointer: fine) {
+    #menu-toggle .stat { display: block; }
+    #panel { width: 270px; }
+  }
   #loading { position: fixed; inset: 0; display: grid; place-items: center; font-size: 15px; }
 </style>
 <script type="importmap">
@@ -65,21 +123,26 @@
 <body>
 <canvas id="c"></canvas>
 <div id="labels"></div>
-<div id="flight"><div id="info"></div><div id="minimap" aria-label="Route map"></div></div>
+<div id="flight"><div id="flight-ctl"><button id="map-toggle" aria-label="Toggle route map" aria-pressed="true" title="Route map">🗺</button><button id="sheet-close" aria-label="Close" title="Close">✕</button></div><div id="info"></div><div id="minimap" aria-label="Route map"></div></div>
 <div id="zoom">
-  <button id="zoom-in" title="Zoom in (+)">+</button>
-  <button id="zoom-out" title="Zoom out (−)">−</button>
-  <button id="zoom-reset" title="Reset view (0)">⟲</button>
+  <button id="zoom-in" aria-label="Zoom in" title="Zoom in (+)">+</button>
+  <button id="zoom-out" aria-label="Zoom out" title="Zoom out (−)">−</button>
+  <button id="zoom-reset" aria-label="Reset view" title="Reset view (0)">⟲</button>
 </div>
-<div id="hint">Drag to rotate · Right-drag or Shift-drag to pan · Scroll to zoom toward the pointer · Double-click to zoom in · Click a plane for details</div>
+<div id="hint" aria-hidden="true">Drag to rotate · Right-drag or Shift-drag to pan · Scroll to zoom toward the pointer · Double-click to zoom in · Click a plane for details</div>
 <div id="loading">Loading JFK…</div>
 <aside id="panel">
-  <h1>JFK Diorama</h1>
-  <h2>Art style</h2>
-  <div class="row" id="styles"></div>
-  <h2>Pixel size <span id="pxv" style="text-transform:none;letter-spacing:0"></span></h2>
-  <input id="px" type="range" min="1" max="4" step="0.25" value="1" style="width:100%" />
-  <div id="meta"></div>
+  <button id="menu-toggle" type="button" aria-expanded="false" aria-controls="menu-body">
+    <span class="dot" id="dot"></span><span class="ttl">JFK Diorama</span><span class="stat" id="stat"></span>
+    <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </button>
+  <div id="menu-body" role="region" aria-label="Menu"><div id="menu-inner">
+    <h2>Art style</h2>
+    <div class="row" id="styles"></div>
+    <h2>Pixel size <span id="pxv" style="text-transform:none;letter-spacing:0"></span></h2>
+    <input id="px" type="range" min="1" max="4" step="0.25" value="1" style="width:100%" aria-label="Pixel size" />
+    <div id="meta"></div>
+  </div></div>
 </aside>
 <script type="module" src="./main.js"></script>
 </body>

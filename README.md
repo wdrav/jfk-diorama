@@ -38,6 +38,11 @@ work is no longer part of the page.
 - **Trails.** Every airborne plane has a faint trail. The selected plane's real track is drawn from the positions
   recorded while the page has been open. A dashed line continues toward its origin along the great circle.
 - **Flight panel and minimap.** Details for the selected plane, with *Zoom to plane* and *Follow*, and a minimap.
+- **Traffic.** Up to 1,200 cars (450 on phones) drive the OSM roads, in the lanes the road paint shows, on the right.
+  Expressways (Van Wyck, JFK Expressway, the Belt Parkway) are busy, the terminal loops carry taxis and buses, and the
+  airside service roads are sparse. Cars follow each other, turn at junctions, and fade out at dead ends and the data
+  edge. There are eight vehicle types at real size (sedan, SUV, taxi, van, pickup, box truck, police car, bus). At
+  night they have headlights and tail lights. Zoomed out, cars are drawn as small coloured boxes.
 - **Aircraft lights at night.** In the Night style planes carry nav lights, flashing strobes, red beacons, landing and
   taxi lights, and lit cabin windows (parked planes at the gate glow too).
 - **Art styles** that share one shader and palette system: Tilt-shift sunrise (the default), Tiny pixel with a
@@ -101,6 +106,8 @@ Add these to the page URL, for example `http://localhost:8765/?style=night&off=c
 | `select=CALLSIGN` | Select the plane with this callsign once it loads |
 | `off=a,b` | Hide parts of the scene: `clouds`, `sky`, `cast` (cast shadows) |
 | `seedtrail[=seconds]` | Fake a past track so a trail shows right after load |
+| `traffic=off` | Don't load or simulate the cars |
+| `cars=N` | Number of cars (default 1200, 450 on phones; at most 2500) |
 | `debug` | Show errors in the page title (for headless runs) |
 | `probe` | Orbit the camera and log per-frame values (see `scripts/probe.sh`) |
 
@@ -115,6 +122,8 @@ demo/                  The web app (static files)
   main.js              Scene, styles (STYLES), shaders, fleet, camera, controls
   aircraft.js          Procedural aircraft models (fallback)
   planelights.js       Night-mode aircraft lights (nav, strobes, beacons, windows)
+  traffic.js           Cars: road graph, lane-following simulation, instanced rendering, night lights
+  models/cars/         Baked car models (cars.bin + cars.json, about 210 KB) and Kenney's licence
   liveries.js          Open Liveries loader and model builder
   clouds.js            Cloud bank and drifting clouds
   minimap.js           Minimap
@@ -123,6 +132,7 @@ demo/                  The web app (static files)
 scripts/
   serve.py             Static server + /api/live + parked-plane memory
   fetch_data.py        Data baking (OSM, terrain, plane snapshot)
+  bake_cars.py         Bakes Kenney's Car Kit into models/cars/ (palette colours become vertex colours)
   setup.sh             Fetches Open Liveries and applies patches/open-liveries.patch
   shot.sh, shots.sh, probe.sh   Headless-Chrome helpers
 vendor/open-liveries/  Open Liveries as a git submodule, pinned to upstream commit bba46d6 (see Credits)
@@ -141,6 +151,13 @@ docs/images/           README images
   dead-reckons them, snaps parked planes to the nearest OSM stand, and builds each model once per
   (scheme, shape) and clones it per aircraft. Models are painted one plane at a time, nearest first, to keep
   start-up smooth.
+- **Traffic.** `traffic.js` builds a directed graph from the road ways' shared OSM node ids (a way is cut at every
+  junction), with one polyline per lane from `laneOffsets()` and `offsetLine()` in `markings.js`, so cars sit in
+  the painted lanes. Each car follows the one ahead with the Intelligent Driver Model (so cars in a lane never
+  overlap), slows for sharp turns, and picks the next road at a junction by how straight it is and how well the class
+  matches. Cars are kept in typed arrays and in one linked list per lane. The simulation runs at 30 Hz; cars
+  that nobody can see are recycled from the thinly used outskirts to where the traffic is meant to be. There are no
+  traffic lights, so cars cross each other at junctions without stopping.
 - **No build step.** The browser loads the ES modules directly.
 
 ## Deploying (Cloudflare Workers)
@@ -191,7 +208,6 @@ For your own domain: add it to your Cloudflare account (or buy it through Cloudf
 These are ideas from research. None of them is built.
 
 - A high-resolution baked ground texture with real markings from OSM, instead of flat polygons.
-- Instanced cars on the highways around the airport.
 - Apron vehicles (tugs, fuel trucks, buses).
 - Gate and schedule data for planes whose transponders are off at the gate. FlightAware AeroAPI is too expensive
   to poll often. AeroDataBox's free plan (400 units a month, one call covers 12 hours of arrivals and departures with
@@ -214,6 +230,7 @@ The third-party data and code below keep their own licences.
 | Live aircraft positions | [adsb.lol](https://www.adsb.lol) | ODbL 1.0. Attribute adsb.lol. |
 | Routes | [adsbdb.com](https://www.adsbdb.com) | Free API. Check their terms before heavy use. |
 | Terrain and water mask | [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Terrarium format, from Mapzen) | Built from several sources, including USGS NED and SRTM. Follow the [attribution list](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) when the data is shown. |
+| Car models | [Car Kit](https://kenney.nl/assets/car-kit) by [Kenney](https://kenney.nl) (sedan, SUV, taxi, van, pickup, delivery truck, police car) | CC0 1.0. Credit is not required but is given. `scripts/bake_cars.py` bakes the palette texture into vertex colours, stretches the models to real size and swaps the wheels for simple prisms; the bus is built in that script. Licence: `demo/models/cars/License.txt`. |
 | 3D engine | [three.js](https://threejs.org) 0.170, loaded from jsDelivr | MIT |
 
 Aircraft positions come from volunteer ADS-B receivers. Do not use this project for navigation or safety

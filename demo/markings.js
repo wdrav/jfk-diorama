@@ -19,7 +19,7 @@ function cumLen(pts) {
   return c
 }
 // The line pushed sideways by o (o > 0: right of travel), mitred at the bends (clamped, so sharp bends don't spike).
-function offsetLine(pts, o) {
+export function offsetLine(pts, o) {
   const n = pts.length, out = []
   const nrm = (a, b) => { const dx = b[0] - a[0], dz = b[1] - a[1], l = hyp(dx, dz) || 1; return [-dz / l, dx / l] }
   for (let i = 0; i < n; i++) {
@@ -89,6 +89,15 @@ const rankOf = (hw) => isMw(hw) ? 4 : /^(primary|secondary)/.test(hw) ? 3 : hw.s
 const levelOf = (r) => (r.tunnel ? -1 : (r.layer || 0) + (r.bridge ? 1 : 0))
 const roadKind = (hw) => (rankOf(hw) >= 3 || isLink(hw) ? 3 : 4)
 const LANE_W = 3.6
+
+// Where the travelled lanes of road r are, as the paint above lays them out (used by traffic.js): offsets (m, right of the
+// direction of travel, leftmost lane first) and the directions cars may drive (1 = along the line, -1 = against it).
+export function laneOffsets(r) {
+  const n = Math.max(1, r.nl || 2), lw = Math.min(LANE_W, (r.w - 0.6) / n), R = n * lw
+  if (r.oneway) return { lw, dirs: [r.oneway > 0 ? 1 : -1], offs: Array.from({ length: n }, (_, i) => -R / 2 + (i + 0.5) * lw) }
+  const nn = Math.max(2, n)
+  return { lw, dirs: [1, -1], offs: nn % 2 === 0 ? Array.from({ length: nn / 2 }, (_, k) => (k + 0.5) * lw) : Array.from({ length: (nn - 1) / 2 }, (_, k) => lw + k * lw) }
+}
 
 export function paintRoads(b, roads) {
   // the graph: node id -> the ways through it. inc = incidences (a way's end counts 1, an interior pass 2): >= 3 is a junction
