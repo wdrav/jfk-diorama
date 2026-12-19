@@ -6,6 +6,7 @@ import { createClouds, MAX_SHADOWS } from './clouds.js'
 import { createLiveries } from './liveries.js'
 import { createPlaneLights } from './planelights.js'
 import { createTraffic } from './traffic.js'
+import { createGround } from './ground.js'
 import { paintRoads, paintRunway, paintTaxiways, mergeRunways } from './markings.js'
 import { createMiniMap, distanceKm } from './minimap.js'
 
@@ -28,7 +29,7 @@ const STYLES = {
     trail: { sel: '#e8552b', amb: '#fff6ec', ambA: 0.4 },
     // land cover (slots 15-21): grass, scrub, park, trees, marsh, sand/bare, built-up land
     land: ['#c3c595', '#adb084', '#b9c38f', '#949d76', '#b6b598', '#ecd5b0', '#dcc6b6'],
-    pal: ['#d4cba4', '#f5e2cc', '#e3a991', '#7a7280', '#a1949c', '#ddd2c6', '#f9ecdc', '#f2c14e', '#000', '#9fb0d2', '#fff8ef', '#b4c0e2', '#dcd6de', '#f3f5fa', '#aab8d0'],
+    pal: ['#d4cba4', '#f5e2cc', '#e3a991', '#4a4753', '#656270', '#908d9d', '#fbf0e2', '#f2c14e', '#000', '#9fb0d2', '#fff8ef', '#b4c0e2', '#dcd6de', '#f3f5fa', '#aab8d0'],
     ter: ['#d9b98c', '#b8a37a', '#7d8a6a', '#8a7f7a', '#fff3ea'],
     sun: [0.85, 0.3, 0.3], sunCol: ['#ffc98f', 0.7], amb: ['#d6c9e2', 0.95], glow: '#ffd9a8',
     cloud: { lit: '#fff0e0', shade: '#b993a6', alpha: 1, bands: 3 }, shadow: 0.14, cast: { color: '#4b3b6e', opacity: 0.3 },
@@ -38,7 +39,7 @@ const STYLES = {
     label: 'Tiny pixel', fov: 22, sky: '#a9cbd6', fog: '#c6dbe1', fogMul: 1.2,
     trail: { sel: '#e5533d', amb: '#ffffff', ambA: 0.5 },
     land: ['#a9c08a', '#98ad7e', '#a3c288', '#7f9a6c', '#a6b59a', '#e6dcc2', '#cfcac0'],
-    pal: ['#c4c6a6', '#efe7da', '#d9d2c4', '#6b737c', '#8f969c', '#c9c6be', '#e7e2d6', '#e8c547', '#000', '#a8c3d4', '#f4f4f0', '#9cc7d6', '#d3d7db', '#f1f3f5', '#a7b4c3'], cloud: { lit: '#ffffff', shade: '#aebfd2', alpha: 1 }, shadow: 0.14,
+    pal: ['#c4c6a6', '#efe7da', '#d9d2c4', '#3d444d', '#566069', '#7b858f', '#f0ebdf', '#e8c547', '#000', '#a8c3d4', '#f4f4f0', '#9cc7d6', '#d3d7db', '#f1f3f5', '#a7b4c3'], cloud: { lit: '#ffffff', shade: '#aebfd2', alpha: 1 }, shadow: 0.14,
     ter: ['#c9c59a', '#a9b483', '#6f8f6a', '#9a958d', '#f5f7f8'],
     sun: [0.55, 0.7, 0.45], sunCol: ['#fff3dc', 0.6], amb: ['#dfeaf0', 0.75],
     post: { pixel: 1.5, posterize: 40, dither: 0, tilt: 0, sat: 1.05, vignette: 0.1 },
@@ -47,7 +48,7 @@ const STYLES = {
     label: 'Tilt-shift diorama', fov: 24, sky: '#bfe3f0', fog: '#d4ecf3', fogMul: 0.9,
     trail: { sel: '#ee5a36', amb: '#ffffff', ambA: 0.5 },
     land: ['#9dbf7e', '#8aab6e', '#94bd78', '#6a975e', '#9db58e', '#efe3c4', '#d6d2c8'],
-    pal: ['#b3c58f', '#f6efe4', '#e7d9c4', '#5f6a75', '#8d959c', '#cfcbc2', '#f1ece2', '#f0c534', '#000', '#7fb2d6', '#ffffff', '#79c2de', '#e1e4e8', '#ffffff', '#9db0c7'], cloud: { lit: '#ffffff', shade: '#b4c8de', alpha: 1 }, shadow: 0.16,
+    pal: ['#b3c58f', '#f6efe4', '#e7d9c4', '#39424d', '#525d69', '#78838f', '#f6f1e8', '#f0c534', '#000', '#7fb2d6', '#ffffff', '#79c2de', '#e1e4e8', '#ffffff', '#9db0c7'], cloud: { lit: '#ffffff', shade: '#b4c8de', alpha: 1 }, shadow: 0.16,
     ter: ['#b7c98a', '#94b56f', '#4f8a57', '#9b9389', '#ffffff'],
     sun: [0.6, 0.65, 0.5], sunCol: ['#fff6e5', 0.7], amb: ['#d8e9f2', 0.7],
     post: { pixel: 1, posterize: 0, dither: 0, tilt: 1, sat: 1.35, vignette: 0.35 },
@@ -56,7 +57,7 @@ const STYLES = {
     label: 'Low-poly sunrise', fov: 35, sky: '#f4c49c', fog: '#f2c6a4', fogMul: 1, flat: 1,
     trail: { sel: '#e8552b', amb: '#fff6ec', ambA: 0.4 },
     land: ['#b8b47c', '#a4a273', '#b0b67e', '#8e936a', '#aaa889', '#e8cfa6', '#d2b9a6'],
-    pal: ['#cdb48a', '#f1d9c1', '#d99f84', '#6d6470', '#8c8189', '#c4b2a3', '#f5e3cf', '#f2c14e', '#000', '#8fa3c7', '#fff6ec', '#c9a3a8', '#cdbfc4', '#efebe8', '#98a5b7'], cloud: { lit: '#fff0e0', shade: '#b993a6', alpha: 1, bands: 3 }, shadow: 0.14,
+    pal: ['#cdb48a', '#f1d9c1', '#d99f84', '#44404b', '#5c5764', '#827c8a', '#f8e9d7', '#f2c14e', '#000', '#8fa3c7', '#fff6ec', '#c9a3a8', '#cdbfc4', '#efebe8', '#98a5b7'], cloud: { lit: '#fff0e0', shade: '#b993a6', alpha: 1, bands: 3 }, shadow: 0.14,
     ter: ['#d9b98c', '#b8a37a', '#7d8a6a', '#8a7f7a', '#fff3ea'],
     sun: [0.85, 0.3, 0.3], sunCol: ['#ffc98f', 0.85], amb: ['#a99ac0', 0.7],
     post: { pixel: 1, posterize: 0, dither: 0, tilt: 0, sat: 1.1, vignette: 0.2 },
@@ -65,7 +66,7 @@ const STYLES = {
     label: 'Night lights', fov: 35, sky: '#101a33', fog: '#101a33', fogMul: 1, night: 1,
     trail: { sel: '#ffd27a', amb: '#8fa6d8', ambA: 0.45 },
     land: ['#131f27', '#121c25', '#14212a', '#0f1a22', '#121c2a', '#1d2436', '#1b2233'],
-    pal: ['#121a2a', '#2a3550', '#1f2840', '#1d2230', '#262c3a', '#262d3d', '#34405c', '#6b5a2a', '#000', '#22324f', '#5a6378', '#070d1a', '#2b3348', '#3b4762', '#26324c'], cloud: { lit: '#4b5679', shade: '#161d33', up: '#4a3424', alpha: 0.9 }, shadow: 0,
+    pal: ['#121a2a', '#35436a', '#2d3a60', '#1b2132', '#2d364b', '#45536f', '#6a7ba8', '#6b5a2a', '#000', '#22324f', '#5a6378', '#070d1a', '#2b3348', '#b4c4f0', '#5a6aa0'], cloud: { lit: '#4b5679', shade: '#161d33', up: '#4a3424', alpha: 0.9 }, shadow: 0,
     ter: ['#1a2238', '#1b2236', '#151c2e', '#232a3b', '#6a7894'],
     sun: [0.3, 0.6, -0.4], sunCol: ['#6f86b8', 0.35], amb: ['#2a3a66', 0.6],
     post: { pixel: 1, posterize: 0, dither: 0, tilt: 0, sat: 1.1, vignette: 0.45 },
@@ -74,7 +75,7 @@ const STYLES = {
     label: 'Blueprint', fov: 30, sky: '#0f3a6b', fog: '#0f3a6b', fogMul: 0.6, blue: 1, line: '#cfe8ff',
     trail: { sel: '#ffffff', amb: '#cfe8ff', ambA: 0.45 },
     land: ['#103d70', '#103d70', '#11406f', '#0f3b6c', '#0f3a6b', '#12447a', '#123f72'],
-    pal: ['#0f3a6b', '#174a85', '#1b5596', '#12447a', '#12447a', '#154b84', '#1b5596', '#cfe8ff', '#000', '#1b5596', '#cfe8ff', '#0b2f58', '#1b5596', '#1d5a9e', '#174a85'], cloud: { lit: '#cfe8ff', shade: '#cfe8ff', alpha: 0.55, outline: 1 }, shadow: 0,
+    pal: ['#0f3a6b', '#174a85', '#2a6cb4', '#0a2e5a', '#0c3563', '#103d70', '#4d95dc', '#cfe8ff', '#000', '#1b5596', '#cfe8ff', '#0b2f58', '#1b5596', '#1d5a9e', '#174a85'], cloud: { lit: '#cfe8ff', shade: '#cfe8ff', alpha: 0.55, outline: 1 }, shadow: 0,
     ter: ['#0f3a6b', '#103d70', '#124275', '#14467a', '#174b80'],
     sun: [-0.4, 0.8, 0.4], sunCol: ['#ffffff', 0.15], amb: ['#ffffff', 0.9],
     post: { pixel: 1, posterize: 0, dither: 0, tilt: 0, sat: 1, vignette: 0.25 },
@@ -688,7 +689,7 @@ function pitchFor(a, sp, vy) {
   const aoa = (a.gs || 0) < 200 ? 0.09 : 0.04
   return THREE.MathUtils.clamp(gamma + aoa, -0.2, 0.35)
 }
-function createFleet(world, snap) {
+function createFleet(world, snap, ground) {
   const grp = new THREE.Group(), list = [], byHex = new Map()
   const fleet = { grp, list, byHex, lights: createPlaneLights(() => !!STYLES[style].night), live: false }
 
@@ -696,19 +697,22 @@ function createFleet(world, snap) {
   function place(p, a) {
     const [L] = dims(a.type, a.cat)
     let x = a.x, z = a.z
+    let track = a.track
     const stand = snap && a.ground && (a.gs || 0) < 3 && snap(x, z)
     if (stand) {
       x = stand.gate[0] - stand.dir[0] * (L * 0.45 + 6); z = stand.gate[1] - stand.dir[1] * (L * 0.45 + 6)
-      a.track = (THREE.MathUtils.radToDeg(Math.atan2(stand.dir[0], -stand.dir[1])) + 360) % 360
+      a.track = track = (THREE.MathUtils.radToDeg(Math.atan2(stand.dir[0], -stand.dir[1])) + 360) % 360
       a.gs = 0; a.parked = true
     }
+    const g = ground?.plan(p, a, x, z, L, fleet.live) // on the pavement (or lined up with a runway): snapped, with the path it will follow
+    if (g) { x = g.x; z = g.z; track = g.track }
     p.groundY = world.userData.heightAt(x, z)
     const y = a.ground ? p.groundY + (p.m.userData.livery?.clearance ?? L * 0.1) : a.alt_ft * 0.3048
-    const sp = (a.gs || 0) * 0.5144, tr = THREE.MathUtils.degToRad(a.track || 0)
+    const sp = (a.gs || 0) * 0.5144, tr = THREE.MathUtils.degToRad(track || 0)
     const vy = a.ground ? 0 : (a.vs || 0) * 0.00508 // ft/min -> m/s
     p.ref.set(x, y, z)
     p.v.set(a.ground && sp < 4 ? 0 : Math.sin(tr) * sp, vy, a.ground && sp < 4 ? 0 : -Math.cos(tr) * sp)
-    p.yaw = THREE.MathUtils.degToRad(90 - (a.track || 0))
+    p.yaw = THREE.MathUtils.degToRad(90 - (track || 0))
     p.pitch = pitchFor(a, sp, vy)
   }
   const ago = (sec) => (sec < 3600 ? `${Math.max(1, Math.round(sec / 60))} min` : `${Math.floor(sec / 3600)} h ${Math.round((sec % 3600) / 60)} min`)
@@ -771,8 +775,10 @@ function createFleet(world, snap) {
     const was = p.m.position.clone(), oldKey = `${p.a.cs}|${p.a.type}|${p.a.reg}`
     p.a = a; p.m.userData.ac = a; p.tRef = tRef; p.lastSeen = now
     place(p, a); record(p, tRef)
-    const at = p.ref.clone().addScaledVector(p.v, Math.min(now - tRef, MAX_GLIDE))
+    p.tCorr = -1e9 // no old gap while we work out where the new report puts the plane now
+    const at = fleet.position(p, now, new THREE.Vector3())
     p.corr.copy(was).sub(at); p.tCorr = now
+    if (p.g?.n) ground.blend(p, was.x, was.y, was.z, dtOf(p, now), p.corr) // on the pavement: glide along it
     if (p.corr.length() > 4000) p.corr.set(0, 0, 0) // a different plane, really: just move it
     if (p.el.textContent !== label(a)) p.el.textContent = label(a)
     if (!p.el.classList.contains('hover') && p.el.className !== cls(a)) p.el.className = cls(a)
@@ -781,6 +787,7 @@ function createFleet(world, snap) {
   /** Merge a feed response: update known planes, add new ones, drop those not heard from for a while. */
   fleet.ingest = (data, live) => {
     const now = performance.now() / 1000, seen = new Set()
+    fleet.live = live // before place(): the ground prediction depends on it
     for (const a of data.aircraft) {
       const tRef = live ? now - (a.age || 0) : now
       seen.add(a.hex)
@@ -793,10 +800,11 @@ function createFleet(world, snap) {
     fleet.onIngest?.()
   }
   /** Where a plane is drawn now: its report, flown on (looping every 2 min for a snapshot), plus the fading gap. */
+  const dtOf = (p, now) => (fleet.live ? Math.min(now - p.tRef, MAX_GLIDE) : (now - p.tRef) % 120)
   fleet.position = (p, now, out) => {
-    const dt = fleet.live ? Math.min(now - p.tRef, MAX_GLIDE) : (now - p.tRef) % 120
+    const dt = dtOf(p, now), k = Math.exp(-(now - p.tCorr) / 0.8)
+    if (p.g?.n) { ground.at(p, Math.max(0, dt), k > 0.001 ? k : 0, out); return out } // taxiing / rolling: along the pavement
     out.copy(p.ref).addScaledVector(p.v, Math.max(0, dt))
-    const k = Math.exp(-(now - p.tCorr) / 0.8)
     if (k > 0.001) out.addScaledVector(p.corr, k)
     if (!p.a.ground && out.y < p.groundY + 5) out.y = p.groundY + 5 // a descent extrapolated past touchdown
     return out
@@ -851,7 +859,8 @@ const jfkWorld = buildAirport(jAp, true, jExtra, jLand)
 jfkWorld.userData.heightAt = () => 0
 let style = STYLES[params.get('style')] ? params.get('style') : 'sunrise'
 let liveriesLib = null, selected = null, down = null
-const fleet = createFleet(jfkWorld, standSnapper(jAp))
+const fleet = createFleet(jfkWorld, standSnapper(jAp), createGround(jAp.features))
+if (params.has('debug')) window.__fleet = fleet
 jfkWorld.add(fleet.grp)
 const traffic = createTraffic(jfkWorld, jExtra.features, jAp.features); jfkWorld.add(traffic.grp)
 const GEO = { origin: jAp.origin, airport: 'JFK', name: 'JFK' }
@@ -1100,7 +1109,7 @@ async function select(p) {
   selected = { p }
   minimap.hide()
   const head = `<b>${a.cs || a.reg || a.hex}</b>${a.reg && a.cs ? ' · ' + a.reg : ''}<br>${a.desc || a.type || 'Unknown type'}`
-  const tail = (liv ? `<div class="muted">Livery: ${liv.name}${liv.special ? ' (special)' : ''} · Open Liveries</div>` : '') +
+  const tail = (liv ? `<div class="muted">Livery: ${liv.approx && liv.airline ? liv.airline : liv.name}${liv.special ? ' (special)' : ''}${liv.approx ? ` (approximate: ${liv.approx})` : ''} · Open Liveries</div>` : '') +
     '<div class="muted" id="fx"></div>' +
     (a.remembered ? '<div class="small muted">Its transponder went quiet at the gate, so it\'s shown where it was last heard.</div>' : '') +
     `<div class="row" style="margin-top:6px"><button data-act="zoom">Zoom to plane</button><button data-act="follow" class="${following ? 'on' : ''}">Follow</button></div>`

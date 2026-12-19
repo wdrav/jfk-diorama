@@ -4,7 +4,7 @@
 // shader. Simulation: a directed graph from the roads' shared node ids, right-hand lanes at the offsets markings.js paints,
 // IDM car-following per lane, a random walk at junctions. All state is in typed arrays; nothing allocates per frame.
 import * as THREE from 'three'
-import { laneOffsets, offsetLine } from './markings.js'
+import { laneOffsets, offsetLine, mergeRunways } from './markings.js'
 
 const params = new URLSearchParams(location.search)
 const DRIVE = new Set(['motorway', 'motorway_link', 'trunk', 'trunk_link', 'primary', 'primary_link', 'secondary', 'secondary_link', 'tertiary', 'tertiary_link', 'unclassified', 'residential', 'living_street', 'service'])
@@ -63,6 +63,45 @@ const lightMat = new THREE.ShaderMaterial({
       gl_FragColor = vec4(vCol * (.8 + .4 * vA) * a, a);
     }`,
 })
+
+// Airside pavement test (precomputed once, spatial grid). Returns (x, z) => metres from the nearest apron / taxiway / runway
+// surface: <= 0 on it, NEAR + 1 when farther than NEAR. Taxiways are markings.js's 23 m ribbons, runways the merged 61 m rectangles.
+function buildAirside(apFeatures, features, runways) {
+  const CELL = 64, NEAR = 40
+  const key = (i, j) => i * 65536 + j
+  const segG = new Map(), polyG = new Map()
+  const add = (g, i, j, o) => { const k = key(i, j); let a = g.get(k); if (!a) g.set(k, a = []); a.push(o) }
+  const cells = (x0, z0, x1, z1, pad, fn) => { for (let i = Math.floor((x0 - pad) / CELL); i <= Math.floor((x1 + pad) / CELL); i++) for (let j = Math.floor((z0 - pad) / CELL); j <= Math.floor((z1 + pad) / CELL); j++) fn(i, j) }
+  const strips = [] // [ax,az,bx,bz,halfWidth]
+  const addStrip = (a, b, hw) => { const s = [a[0], a[1], b[0], b[1], hw]; cells(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1]), hw + NEAR, (i, j) => add(segG, i, j, s)) }
+  for (const f of apFeatures) if (f.k === 'taxiway' && f.p?.length > 1) for (let i = 0; i < f.p.length - 1; i++) addStrip(f.p[i], f.p[i + 1], 11.5)
+  for (const r of runways) addStrip(r.p0, r.p1, r.w / 2)
+  const polys = []
+  const addPoly = (ring, holes) => {
+    const rings = [ring, ...holes]; let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9
+    for (const [x, z] of ring) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z) }
+    const P = { rings }; cells(x0, z0, x1, z1, NEAR, (i, j) => add(polyG, i, j, P))
+  }
+  for (const f of apFeatures) if (f.k === 'apron' && f.closed && f.p?.length > 3) addPoly(f.p.slice(0, -1), [])
+  for (const f of features) if (f.k === 'apron' && f.ring?.length > 2) addPoly(f.ring[0][0] === f.ring.at(-1)[0] && f.ring[0][1] === f.ring.at(-1)[1] ? f.ring.slice(0, -1) : f.ring, f.holes || [])
+  const segDist = (px, pz, s) => { const dx = s[2] - s[0], dz = s[3] - s[1], l2 = dx * dx + dz * dz; let t = l2 ? ((px - s[0]) * dx + (pz - s[1]) * dz) / l2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t; return Math.hypot(px - s[0] - t * dx, pz - s[1] - t * dz) }
+  // distance (m) from a point to the nearest airside pavement edge; <= 0 on it, NEAR+ if far
+  return (x, z) => {
+    const k = key(Math.floor(x / CELL), Math.floor(z / CELL)); let d = NEAR + 1
+    const ss = segG.get(k); if (ss) for (const s of ss) d = Math.min(d, segDist(x, z, s) - s[4])
+    const ps = polyG.get(k)
+    if (ps) for (const P of ps) {
+      let c = false, e = 1e9
+      for (const r of P.rings) for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+        const a = r[i], b = r[j]
+        if ((a[1] > z) !== (b[1] > z) && x < ((b[0] - a[0]) * (z - a[1])) / (b[1] - a[1]) + a[0]) c = !c
+        if (e > d) e = Math.min(e, segDist(x, z, [a[0], a[1], b[0], b[1]]))
+      }
+      d = Math.min(d, c ? -1 : e)
+    }
+    return d
+  }
+}
 
 export function createTraffic(world, features, apFeatures, opts = {}) {
   const grp = new THREE.Group(); grp.name = 'traffic'
@@ -126,6 +165,41 @@ export function createTraffic(world, features, apFeatures, opts = {}) {
     // ------------------------------------------------------------ road graph
     const ways = features.filter((f) => f.k === 'road' && DRIVE.has(f.hw) && !f.tunnel && f.line.length > 1 && f.nodes?.length === f.line.length && Math.hypot(...f.line[0]) < 4200)
     const terms = apFeatures.filter((f) => f.k === 'terminal' && f.p?.length).map((f) => { const n = f.p.length; return [f.p.reduce((s, q) => s + q[0], 0) / n, f.p.reduce((s, q) => s + q[1], 0) / n] })
+    // ---- keep cars off the tarmac. Excluded from the graph: segments lying on aprons/taxiways/runways, and airside service roads
+    // (OSM highway=service carries no airside tag and the aerodrome boundary isn't in the data, so: service ways mostly within
+    // 40 m of pavement; whole service-road networks that are mostly such ways; service roads far from the terminals that
+    // pavement surrounds on most sides). Landside roads, expressways and bridges keep their traffic.
+    // TODO (later): the excluded airside service roads (tr.airside.ways) could carry airport ground vehicles (tugs, fuel trucks, belt loaders).
+    const pave = buildAirside(apFeatures, features, mergeRunways(apFeatures))
+    const air = new Set(), densify = (line, step) => {
+      const q = []
+      for (let i = 0; i < line.length - 1; i++) { const a = line[i], b = line[i + 1], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step)); for (let k = 0; k < n; k++) q.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]) }
+      q.push(line.at(-1)); return q
+    }
+    const frac = (pts) => { let on = 0, near = 0; for (const p of pts) { const d = pave(p[0], p[1]); if (d < 2) on++; if (d < 40) near++ } return [on / pts.length, near / pts.length] }
+    const svc = ways.filter((w) => w.hw === 'service'), isAir = new Set()
+    for (const w of svc) if (frac(densify(w.line, 6))[1] >= 0.6) isAir.add(w)
+    { // service networks (connected through shared nodes) that are mostly airside are airside as a whole, unless they touch no public road
+      const pubN = new Set(); for (const w of ways) if (w.hw !== 'service') for (const id of w.nodes) pubN.add(id)
+      const par = new Map(), find = (a) => { while (par.get(a) !== a) { par.set(a, par.get(par.get(a))); a = par.get(a) } return a }
+      for (const w of svc) for (const id of w.nodes) if (!par.has(id)) par.set(id, id)
+      for (const w of svc) for (let i = 1; i < w.nodes.length; i++) par.set(find(w.nodes[i]), find(w.nodes[0]))
+      const comps = new Map()
+      for (const w of svc) { const r = find(w.nodes[0]); let c = comps.get(r); if (!c) comps.set(r, c = { ws: [], ex: 0, pub: false }); c.ws.push(w); if (isAir.has(w)) c.ex++; if (w.nodes.some((id) => pubN.has(id))) c.pub = true }
+      for (const c of comps.values()) if (c.ex / c.ws.length >= 0.25 || (!c.pub && c.ex >= 1)) for (const w of c.ws) air.add(w)
+      for (const w of isAir) air.add(w)
+      // surrounded by pavement (>= 11 of 16 directions hit it within 360 m) and not near a terminal: airside
+      const TC = apFeatures.filter((f) => f.k === 'terminal' && f.p?.length).map((f) => { const n = f.p.length; return [f.p.reduce((s, q) => s + q[0], 0) / n, f.p.reduce((s, q) => s + q[1], 0) / n] })
+      for (const w of svc) {
+        if (air.has(w)) continue
+        const m = w.line[w.line.length >> 1]
+        if (TC.some((t) => Math.hypot(t[0] - m[0], t[1] - m[1]) < 450)) continue
+        let hit = 0
+        for (let a = 0; a < 16; a++) { const cx = Math.cos(a * Math.PI / 8), cz = Math.sin(a * Math.PI / 8); for (let r = 12; r <= 360; r += 12) if (pave(m[0] + cx * r, m[1] + cz * r) < 2) { hit++; break } }
+        if (hit >= 11) air.add(w)
+      }
+    }
+    const airside = { ways: [...air], pavement: 0, segments: 0, total: 0 }
     const occ = new Map()
     for (const w of ways) for (const id of w.nodes) occ.set(id, (occ.get(id) || 0) + 1)
     const nodes = new Map(), E = []
@@ -139,6 +213,9 @@ export function createTraffic(world, features, apFeatures, opts = {}) {
         const i0 = cuts[c], i1 = cuts[c + 1], pts = w.line.slice(i0, i1 + 1)
         let len = 0; for (let i = 1; i < pts.length; i++) len += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])
         if (len < 0.5) continue
+        airside.total++
+        if (air.has(w)) { airside.segments++; continue }
+        if (!mw && !link && !w.bridge && frac(densify(pts, 6))[0] > 0.5) { airside.pavement++; airside.segments++; continue } // lies on an apron / taxiway / runway
         const mid = pts[pts.length >> 1], inTerm = terms.some((t) => Math.hypot(t[0] - mid[0], t[1] - mid[1]) < 430)
         let cat = mw && !link ? 0 : link ? 0 : /^(primary|secondary|tertiary|unclassified)/.test(w.hw) ? 1 : 2
         if (cat >= 1 && inTerm && (w.hw === 'service' || w.hw === 'unclassified' || w.hw === 'residential')) cat = 3
@@ -178,7 +255,7 @@ export function createTraffic(world, features, apFeatures, opts = {}) {
     const wEdges = E.filter((e) => e.rho > 0.001 && e.len > 8), cumW = new Float64Array(wEdges.length)
     let tot = 0; wEdges.forEach((e, i) => { tot += e.rho * e.len * e.nl; cumW[i] = tot })
     if (!wEdges.length) return
-    tr.stats = { edges: E.length, nodes: nodes.size, cars: 0, buildMs: Math.round(performance.now() - tb) }
+    tr.stats = { airside: { service: airside.ways.length, onPavement: airside.pavement, excludedSegments: airside.segments, segments: airside.total }, edges: E.length, nodes: nodes.size, cars: 0, buildMs: Math.round(performance.now() - tb) }
 
     // ------------------------------------------------------------ car state
     const N = CAP
@@ -428,6 +505,8 @@ export function createTraffic(world, features, apFeatures, opts = {}) {
       }
       tr.stats.cars = nAlive; tr.stats.drawn = cnt.reduce((a, b) => a + b, 0)
     }
+    if (params.has('debug')) tr.airside = airside
+    if (params.has('debug')) tr.onTarmac = (list) => { let n = 0; for (let i = 0; i < N; i++) if (alive[i] && !dying[i] && pave(PX[i], PZ[i]) < -1) { n++; list?.push([Math.round(PX[i]), Math.round(PZ[i]), E[eid[i]].hw, E[eid[i]].way.id, !!E[eid[i]].way.bridge, E[eid[i]].way.layer || 0]) } return n }
     if (params.has('debug')) tr.near = (x, z, r) => { let n = 0; for (let i = 0; i < N; i++) if (alive[i] && Math.hypot(PX[i] - x, PZ[i] - z) < r) n++; return n }
     if (params.has('debug')) tr.audit = () => { // lane-order and spacing check, mean speed
       let pairs = 0, overlap = 0, minGap = 1e9, vs = 0, nv = 0, slow = 0, unordered = 0
