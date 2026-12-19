@@ -239,16 +239,17 @@ export function createTraffic(world, features, apFeatures, opts = {}) {
       let L = e.lanes[k]; if (L) return L
       const w = e.way; w.ll ||= {}
       const key = (e.dir > 0 ? 0 : 1) * 16 + k, line = (w.ll[key] ||= offsetLine(w.line, e.dir * e.offs[k]))
-      const p = []
-      if (e.dir > 0) for (let i = e.i0; i <= e.i1; i++) p.push(line[i]); else for (let i = e.i1; i >= e.i0; i--) p.push(line[i])
-      const q = [p[0]]
-      for (let i = 1; i < p.length; i++) if (Math.hypot(p[i][0] - q.at(-1)[0], p[i][1] - q.at(-1)[1]) > 0.05) q.push(p[i])
-      if (q.length < 2) q.push([q[0][0] + e.s0[0] * 0.1, q[0][1] + e.s0[1] * 0.1])
+      const hy = w.hy, p = [], py = []
+      if (e.dir > 0) for (let i = e.i0; i <= e.i1; i++) { p.push(line[i]); py.push(hy ? hy[i] : 0) }
+      else for (let i = e.i1; i >= e.i0; i--) { p.push(line[i]); py.push(hy ? hy[i] : 0) }
+      const q = [p[0]], qy = [py[0]]
+      for (let i = 1; i < p.length; i++) if (Math.hypot(p[i][0] - q.at(-1)[0], p[i][1] - q.at(-1)[1]) > 0.05) { q.push(p[i]); qy.push(py[i]) }
+      if (q.length < 2) { q.push([q[0][0] + e.s0[0] * 0.1, q[0][1] + e.s0[1] * 0.1]); qy.push(qy[0]) }
       const n = q.length
-      L = { n, x: new Float32Array(n), z: new Float32Array(n), cum: new Float32Array(n), dx: new Float32Array(n), dz: new Float32Array(n), len: 0 }
-      for (let i = 0; i < n; i++) { L.x[i] = q[i][0]; L.z[i] = q[i][1]; if (i) L.cum[i] = L.cum[i - 1] + Math.hypot(q[i][0] - q[i - 1][0], q[i][1] - q[i - 1][1]) }
-      for (let i = 0; i < n - 1; i++) { const d = L.cum[i + 1] - L.cum[i]; L.dx[i] = (L.x[i + 1] - L.x[i]) / d; L.dz[i] = (L.z[i + 1] - L.z[i]) / d }
-      L.dx[n - 1] = L.dx[n - 2]; L.dz[n - 1] = L.dz[n - 2]; L.len = L.cum[n - 1]
+      L = { n, x: new Float32Array(n), y: new Float32Array(n), z: new Float32Array(n), cum: new Float32Array(n), dx: new Float32Array(n), dy: new Float32Array(n), dz: new Float32Array(n), len: 0 }
+      for (let i = 0; i < n; i++) { L.x[i] = q[i][0]; L.y[i] = qy[i]; L.z[i] = q[i][1]; if (i) L.cum[i] = L.cum[i - 1] + Math.hypot(q[i][0] - q[i - 1][0], q[i][1] - q[i - 1][1]) }
+      for (let i = 0; i < n - 1; i++) { const d = L.cum[i + 1] - L.cum[i]; L.dx[i] = (L.x[i + 1] - L.x[i]) / d; L.dy[i] = (L.y[i + 1] - L.y[i]) / d; L.dz[i] = (L.z[i + 1] - L.z[i]) / d }
+      L.dx[n - 1] = L.dx[n - 2]; L.dy[n - 1] = L.dy[n - 2]; L.dz[n - 1] = L.dz[n - 2]; L.len = L.cum[n - 1]
       return (e.lanes[k] = L)
     }
     const heads = (e) => { if (!e.head) { e.head = new Int32Array(e.nl).fill(-1); e.tail = new Int32Array(e.nl).fill(-1) } return e }
@@ -265,7 +266,7 @@ export function createTraffic(world, features, apFeatures, opts = {}) {
     const S = new Float32Array(N), V = new Float32Array(N), vf = new Float32Array(N), CL = new Float32Array(N), fade = new Float32Array(N), stuck = new Float32Array(N)
     const nxe = new Int32Array(N), nxl = new Uint8Array(N), turnV = new Float32Array(N), seg = new Int32Array(N)
     const ahead = new Int32Array(N), behind = new Int32Array(N), bd = new Float32Array(N), bx = new Float32Array(N), bz = new Float32Array(N)
-    const PX = new Float32Array(N), PZ = new Float32Array(N), HX = new Float32Array(N), HZ = new Float32Array(N), COL = new Float32Array(N * 3)
+    const PX = new Float32Array(N), PY = new Float32Array(N), PZ = new Float32Array(N), HX = new Float32Array(N), HY = new Float32Array(N), HZ = new Float32Array(N), COL = new Float32Array(N * 3)
     const free = new Int32Array(N); let nFree = 0; for (let i = N - 1; i >= 0; i--) free[nFree++] = i
     let nAlive = 0, frameNo = 0, recycle = 0
     const pal = PAINT.map(([h, w]) => [new THREE.Color(h), w]), palTot = PAINT.reduce((s, [, w]) => s + w, 0), taxiC = new THREE.Color(TAXI)
@@ -421,14 +422,14 @@ export function createTraffic(world, features, apFeatures, opts = {}) {
         while (g < L2.n - 2 && s > L2.cum[g + 1]) g++
         seg[i] = g
         const a = s - L2.cum[g]
-        let x = L2.x[g] + L2.dx[g] * a, z = L2.z[g] + L2.dz[g] * a, hx = L2.dx[g], hz = L2.dz[g]
+        let x = L2.x[g] + L2.dx[g] * a, y = L2.y[g] + L2.dy[g] * a, z = L2.z[g] + L2.dz[g] * a, hx = L2.dx[g], hy = L2.dy[g], hz = L2.dz[g]
         const sl = L2.cum[g + 1] - L2.cum[g]
-        if (a < 2 && g > 0) { const w = 0.5 * (1 - a / 2); hx += (L2.dx[g - 1] - hx) * w; hz += (L2.dz[g - 1] - hz) * w }
-        else if (sl - a < 2 && g < L2.n - 2) { const w = 0.5 * (1 - (sl - a) / 2); hx += (L2.dx[g + 1] - hx) * w; hz += (L2.dz[g + 1] - hz) * w }
+        if (a < 2 && g > 0) { const w = 0.5 * (1 - a / 2); hx += (L2.dx[g - 1] - hx) * w; hy += (L2.dy[g - 1] - hy) * w; hz += (L2.dz[g - 1] - hz) * w }
+        else if (sl - a < 2 && g < L2.n - 2) { const w = 0.5 * (1 - (sl - a) / 2); hx += (L2.dx[g + 1] - hx) * w; hy += (L2.dy[g + 1] - hy) * w; hz += (L2.dz[g + 1] - hz) * w }
         const bw = bd[i] < BLEND ? (1 - bd[i] / BLEND) : 0
         if (bw > 0) { const q = bw * bw * (3 - 2 * bw); x += bx[i] * q; z += bz[i] * q }
         const hl = Math.hypot(hx, hz) || 1
-        PX[i] = x; PZ[i] = z; HX[i] = hx / hl; HZ[i] = hz / hl
+        PX[i] = x; PY[i] = y; PZ[i] = z; HX[i] = hx / hl; HY[i] = Math.max(-0.25, Math.min(0.25, hy)); HZ[i] = hz / hl
       }
       // cars drift away from where the density is meant to be: recycle a few that nobody can see, from the thin outskirts
       for (let n = 0; n < 6; n++) {
@@ -460,14 +461,14 @@ export function createTraffic(world, features, apFeatures, opts = {}) {
       for (let i = 0; i < N; i++) {
         if (!alive[i]) continue
         const f = fade[i]; if (f <= 0.01) continue
-        const t = typ[i], x = PX[i] + HX[i] * V[i] * simAcc, z = PZ[i] + HZ[i] * V[i] * simAcc, len = TL[t]
-        const cw = M[3] * x + M[11] * z + M[15]
+        const t = typ[i], adv = V[i] * simAcc, x = PX[i] + HX[i] * adv, hy = HY[i], y = PY[i] + hy * adv, z = PZ[i] + HZ[i] * adv, len = TL[t]
+        const cw = M[3] * x + M[7] * y + M[11] * z + M[15]
         if (cw <= 0.5) continue
         const pad = cw * 0.1 + len * 3 * Math.abs(M[0]) // generous: cars just off-screen stay in
-        const cx = M[0] * x + M[8] * z + M[12], cy = M[1] * x + M[9] * z + M[13]
+        const cx = M[0] * x + M[4] * y + M[8] * z + M[12], cy = M[1] * x + M[5] * y + M[9] * z + M[13]
         if (cx > cw + pad || cx < -cw - pad || cy > cw + pad || cy < -cw - pad) continue
         const px = len * pxScale / cw
-        const hx = HX[i], hz = HZ[i]
+        const hx = HX[i], hz = HZ[i], yBase = y + (y > 0.05 ? 0.09 : 0.02)
         let mesh, arr, n, sx, sy, sz
         if (px >= FULL_PX) { mesh = meshes[t]; n = cnt[t]++; sx = sy = sz = f }
         else {
@@ -476,19 +477,19 @@ export function createTraffic(world, features, apFeatures, opts = {}) {
         }
         arr = mesh.instanceMatrix.array
         const o = n * 16
-        arr[o] = hx * sx; arr[o + 1] = 0; arr[o + 2] = hz * sx; arr[o + 3] = 0
-        arr[o + 4] = 0; arr[o + 5] = sy; arr[o + 6] = 0; arr[o + 7] = 0
+        arr[o] = hx * sx; arr[o + 1] = hy * sx; arr[o + 2] = hz * sx; arr[o + 3] = 0
+        arr[o + 4] = -hy * hx * sy; arr[o + 5] = sy; arr[o + 6] = -hy * hz * sy; arr[o + 7] = 0
         arr[o + 8] = -hz * sz; arr[o + 9] = 0; arr[o + 10] = hx * sz; arr[o + 11] = 0
-        arr[o + 12] = x; arr[o + 13] = 0.02; arr[o + 14] = z; arr[o + 15] = 1
+        arr[o + 12] = x; arr[o + 13] = yBase; arr[o + 14] = z; arr[o + 15] = 1
         const ca = mesh.instanceColor.array, c3 = i * 3
         ca[n * 3] = COL[c3]; ca[n * 3 + 1] = COL[c3 + 1]; ca[n * 3 + 2] = COL[c3 + 2]
         if (night && px >= 1.2 && nl < N) {
-          const hl = len * 0.5 - 0.1, hw = TW[t] * 0.34, y = lightY[t], o2 = nl * 12
+          const hl = len * 0.5 - 0.1, hw = TW[t] * 0.34, ly = yBase + lightY[t], o2 = nl * 12
           const rx = -hz, rz = hx
-          LP[o2] = x + hx * hl + rx * hw; LP[o2 + 1] = y; LP[o2 + 2] = z + hz * hl + rz * hw
-          LP[o2 + 3] = x + hx * hl - rx * hw; LP[o2 + 4] = y; LP[o2 + 5] = z + hz * hl - rz * hw
-          LP[o2 + 6] = x - hx * hl + rx * hw; LP[o2 + 7] = y + 0.1; LP[o2 + 8] = z - hz * hl + rz * hw
-          LP[o2 + 9] = x - hx * hl - rx * hw; LP[o2 + 10] = y + 0.1; LP[o2 + 11] = z - hz * hl - rz * hw
+          LP[o2] = x + hx * hl + rx * hw; LP[o2 + 1] = ly + hl * hy; LP[o2 + 2] = z + hz * hl + rz * hw
+          LP[o2 + 3] = x + hx * hl - rx * hw; LP[o2 + 4] = ly + hl * hy; LP[o2 + 5] = z + hz * hl - rz * hw
+          LP[o2 + 6] = x - hx * hl + rx * hw; LP[o2 + 7] = ly - hl * hy + 0.1; LP[o2 + 8] = z - hz * hl + rz * hw
+          LP[o2 + 9] = x - hx * hl - rx * hw; LP[o2 + 10] = ly - hl * hy + 0.1; LP[o2 + 11] = z - hz * hl - rz * hw
           nl++
         }
       }

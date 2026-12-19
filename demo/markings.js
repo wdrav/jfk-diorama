@@ -30,34 +30,38 @@ export function offsetLine(pts, o) {
   }
   return out
 }
-// A strip of width w along pts (mitred bends, squared ends).
-function strip(b, pts, w, kind, shade, pw = w) {
+// A strip of width w along pts (mitred bends, squared ends), with optional per-vertex height array hy and offset dy.
+function strip(b, pts, w, kind, shade, pw = w, hy = null, dy = 0) {
   if (pts.length < 2) return
   const l = offsetLine(pts, -w / 2), r = offsetLine(pts, w / 2), old = b.pwv
   b.pwv = pw
-  for (let i = 0; i < pts.length - 1; i++) b.quad(P(l[i]), P(l[i + 1]), P(r[i + 1]), P(r[i]), kind, shade)
+  for (let i = 0; i < pts.length - 1; i++) {
+    const y0 = (hy ? hy[i] : 0) + dy, y1 = (hy ? hy[i + 1] : 0) + dy
+    b.quad([l[i][0], y0, l[i][1]], [l[i + 1][0], y1, l[i + 1][1]], [r[i + 1][0], y1, r[i + 1][1]], [r[i][0], y0, r[i][1]], kind, shade)
+  }
   b.pwv = old
 }
 const P = (q) => [q[0], 0, q[1]]
-function disc(b, c, r, kind, shade, n = 12) {
+function disc(b, c, r, kind, shade, n = 12, y = 0) {
   const old = b.pwv; b.pwv = 0
   for (let i = 0; i < n; i++) {
     const a0 = (i / n) * Math.PI * 2, a1 = ((i + 1) / n) * Math.PI * 2
-    b.tri([c[0], 0, c[1]], [c[0] + Math.cos(a0) * r, 0, c[1] + Math.sin(a0) * r], [c[0] + Math.cos(a1) * r, 0, c[1] + Math.sin(a1) * r], kind, shade)
+    b.tri([c[0], y, c[1]], [c[0] + Math.cos(a0) * r, y, c[1] + Math.sin(a0) * r], [c[0] + Math.cos(a1) * r, y, c[1] + Math.sin(a1) * r], kind, shade)
   }
   b.pwv = old
 }
 // The part of line O (same vertex count as the centreline whose cumulative lengths are cl) between arclengths a and c.
-function slice(O, cl, a, c) {
-  const out = []
+function slice(O, cl, a, c, hy = null) {
+  const out = [], outY = hy ? [] : null
   for (let i = 0; i < O.length - 1; i++) {
     const lo = Math.max(a, cl[i]), hi = Math.min(c, cl[i + 1]), d = cl[i + 1] - cl[i]
     if (hi <= lo || d <= 0) continue
     const at = (s) => { const t = (s - cl[i]) / d; return [O[i][0] + (O[i + 1][0] - O[i][0]) * t, O[i][1] + (O[i + 1][1] - O[i][1]) * t] }
-    if (!out.length) out.push(at(lo))
-    out.push(at(hi))
+    const atY = (s) => { const t = (s - cl[i]) / d; return hy[i] + (hy[i + 1] - hy[i]) * t }
+    if (!out.length) { out.push(at(lo)); if (outY) outY.push(atY(lo)) }
+    out.push(at(hi)); if (outY) outY.push(atY(hi))
   }
-  return out
+  return outY ? { pts: out, hy: outY } : out
 }
 function pointAt(p, cl, s) {
   for (let i = 0; i < p.length - 1; i++) if (s <= cl[i + 1] || i === p.length - 2) { const t = Math.min(1, Math.max(0, (s - cl[i]) / ((cl[i + 1] - cl[i]) || 1))); return [p[i][0] + (p[i + 1][0] - p[i][0]) * t, p[i][1] + (p[i + 1][1] - p[i][1]) * t] }
@@ -72,12 +76,21 @@ function visible(len, gaps) {
 }
 // Paint along line O (offset of a centreline with cumulative lengths cl) over the given ranges: solid, or dashes
 // (dash metres on, period metres, from the start of the way, so neighbouring lanes' dashes line up).
-function paint(b, O, cl, ranges, w, kind, dash = 0, period = 12) {
+function paint(b, O, cl, ranges, w, kind, dash = 0, period = 12, hy = null, dy = 0) {
   for (const [a, c] of ranges) {
-    if (!dash) { strip(b, slice(O, cl, a, c), w, kind, 0.5); continue }
+    if (!dash) {
+      const s = slice(O, cl, a, c, hy)
+      if (hy) strip(b, s.pts, w, kind, 0.5, w, s.hy, dy)
+      else strip(b, s, w, kind, 0.5)
+      continue
+    }
     for (let s = Math.floor(a / period) * period + (period - dash) / 2; s < c; s += period) {
       const s0 = Math.max(a, s), s1 = Math.min(c, s + dash)
-      if (s1 - s0 > 0.9) strip(b, slice(O, cl, s0, s1), w, kind, 0.5)
+      if (s1 - s0 > 0.9) {
+        const sl = slice(O, cl, s0, s1, hy)
+        if (hy) strip(b, sl.pts, w, kind, 0.5, w, sl.hy, dy)
+        else strip(b, sl, w, kind, 0.5)
+      }
     }
   }
 }
@@ -89,6 +102,109 @@ const rankOf = (hw) => isMw(hw) ? 4 : /^(primary|secondary)/.test(hw) ? 3 : hw.s
 const levelOf = (r) => (r.tunnel ? -1 : (r.layer || 0) + (r.bridge ? 1 : 0))
 const roadKind = (hw) => (rankOf(hw) >= 3 || isLink(hw) ? 3 : 4)
 const LANE_W = 3.6
+const bridgeDeck = (r) => (!r.bridge || r.tunnel ? 0 : Math.max(1, Math.min(2, r.layer || 1)) * 6.0)
+const smooth01 = (t) => { const c = t < 0 ? 0 : t > 1 ? 1 : t; return c * c * (3 - 2 * c) }
+
+// Per-vertex road deck height (metres) for bridges and their smooth abutment ramps. Populates r.hy on every road.
+// Bridge ways sit at 6 m (layer 1) or 12 m (layer 2). At a simple degree-2 continuation between a bridge and a ground
+// road, the deck stays full height across the abutment and the ground approach ramps smoothly down over ~55 m.
+export function computeRoadHeights(roads) {
+  const nodeWays = new Map()
+  for (const r of roads) {
+    if (r.tunnel || !r.nodes?.length) continue
+    for (const id of r.nodes) { let a = nodeWays.get(id); if (!a) nodeWays.set(id, a = []); if (!a.includes(r)) a.push(r) }
+  }
+  const nodeH = new Map()
+  for (const [id, ws] of nodeWays) {
+    let maxB = 0, allB = true
+    for (const w of ws) { const h = bridgeDeck(w); if (h > 0) maxB = Math.max(maxB, h); else allB = false }
+    if (maxB > 0) nodeH.set(id, (allB || ws.length === 2) ? maxB : 0)
+  }
+  for (const r of roads) {
+    const n = r.line.length, hy = new Float32Array(n)
+    r.hy = hy
+    if (r.tunnel || n < 2) continue
+    const cl = cumLen(r.line), len = cl[n - 1]
+    if (len < 0.5) continue
+    const deck = bridgeDeck(r)
+    const h0 = nodeH.get(r.nodes[0]) || 0, h1 = nodeH.get(r.nodes[r.nodes.length - 1]) || 0
+    if (deck > 0) {
+      const ramp = Math.min(30, len * 0.4)
+      for (let i = 0; i < n; i++) {
+        let y = deck
+        if (h0 < deck && ramp > 0 && cl[i] < ramp) y = Math.min(y, h0 + (deck - h0) * smooth01(cl[i] / ramp))
+        if (h1 < deck && ramp > 0 && len - cl[i] < ramp) y = Math.min(y, h1 + (deck - h1) * smooth01((len - cl[i]) / ramp))
+        hy[i] = y
+      }
+    } else if (h0 > 0 || h1 > 0) {
+      const ramp = Math.min(55, len)
+      for (let i = 0; i < n; i++) {
+        let y = 0
+        if (h0 > 0 && h1 > 0 && len < 110) y = h0 + (h1 - h0) * smooth01(cl[i] / len)
+        else {
+          if (h0 > 0 && cl[i] < ramp) y = Math.max(y, h0 * (1 - smooth01(cl[i] / ramp)))
+          if (h1 > 0 && len - cl[i] < ramp) y = Math.max(y, h1 * (1 - smooth01((len - cl[i]) / ramp)))
+        }
+        hy[i] = y
+      }
+    }
+  }
+}
+
+// 3D structure for an elevated bridge deck (slab + parapets + piers) or a ramped ground approach (solid embankment).
+function drawBridgeStructure(b, r, hy) {
+  const pts = r.line, n = pts.length, w = r.w, l = offsetLine(pts, -w / 2), rr = offsetLine(pts, w / 2)
+  const old = b.pwv; b.pwv = 0
+  const CONC = 12, RAIL_H = 0.85, RAIL_W = 0.45, DECK_T = 1.15
+  const pl = offsetLine(pts, -w / 2 - RAIL_W * 0.5), pr = offsetLine(pts, w / 2 + RAIL_W * 0.5)
+  for (let i = 0; i < n - 1; i++) {
+    const y0 = hy[i], y1 = hy[i + 1]
+    if (y0 < 0.05 && y1 < 0.05) continue
+    const openDeck = y0 >= 2.0 && y1 >= 2.0
+    const bot0 = openDeck ? Math.max(-0.2, y0 - DECK_T) : -0.25
+    const bot1 = openDeck ? Math.max(-0.2, y1 - DECK_T) : -0.25
+    // Side walls (deck fascia or ramp embankment)
+    b.quad([l[i][0], bot0, l[i][1]], [l[i][0], y0, l[i][1]], [l[i + 1][0], y1, l[i + 1][1]], [l[i + 1][0], bot1, l[i + 1][1]], CONC, 0.38)
+    b.quad([rr[i + 1][0], bot1, rr[i + 1][1]], [rr[i + 1][0], y1, rr[i + 1][1]], [rr[i][0], y0, rr[i][1]], [rr[i][0], bot0, rr[i][1]], CONC, 0.38)
+    // Underside of bridge span
+    if (openDeck) b.quad([rr[i][0], bot0, rr[i][1]], [rr[i + 1][0], bot1, rr[i + 1][1]], [l[i + 1][0], bot1, l[i + 1][1]], [l[i][0], bot0, l[i][1]], CONC, 0.25)
+    // Low side parapet rails
+    if (y0 > 0.35 || y1 > 0.35) {
+      const rh0 = y0 > 0.35 ? RAIL_H : 0, rh1 = y1 > 0.35 ? RAIL_H : 0
+      b.quad([pl[i][0], y0, pl[i][1]], [pl[i][0], y0 + rh0, pl[i][1]], [pl[i + 1][0], y1 + rh1, pl[i + 1][1]], [pl[i + 1][0], y1, pl[i + 1][1]], CONC, 0.65)
+      b.quad([l[i + 1][0], y1, l[i + 1][1]], [l[i + 1][0], y1 + rh1, l[i + 1][1]], [l[i][0], y0 + rh0, l[i][1]], [l[i][0], y0, l[i][1]], CONC, 0.55)
+      b.quad([pr[i + 1][0], y1, pr[i + 1][1]], [pr[i + 1][0], y1 + rh1, pr[i + 1][1]], [pr[i][0], y0 + rh0, pr[i][1]], [pr[i][0], y0, pr[i][1]], CONC, 0.65)
+      b.quad([rr[i][0], y0, rr[i][1]], [rr[i][0], y0 + rh0, rr[i][1]], [rr[i + 1][0], y1 + rh1, rr[i + 1][1]], [rr[i + 1][0], y1, rr[i + 1][1]], CONC, 0.55)
+      // Top cap of rails
+      b.quad([pl[i][0], y0 + rh0, pl[i][1]], [l[i][0], y0 + rh0, l[i][1]], [l[i + 1][0], y1 + rh1, l[i + 1][1]], [pl[i + 1][0], y1 + rh1, pl[i + 1][1]], CONC, 0.8)
+      b.quad([rr[i][0], y0 + rh0, rr[i][1]], [pr[i][0], y0 + rh0, pr[i][1]], [pr[i + 1][0], y1 + rh1, pr[i + 1][1]], [rr[i + 1][0], y1 + rh1, rr[i + 1][1]], CONC, 0.8)
+    }
+  }
+  // Concrete piers along elevated spans
+  {
+    const cl = cumLen(pts), len = cl[n - 1], step = 32
+    for (let s = Math.min(18, len * 0.5); s < len - 8; s += step) {
+      let i = 0; while (i < n - 2 && s > cl[i + 1]) i++
+      const t = (s - cl[i]) / ((cl[i + 1] - cl[i]) || 1)
+      const y = hy[i] + (hy[i + 1] - hy[i]) * t
+      if (y < 2.8) continue
+      const x = pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t, z = pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t
+      const dx = pts[i + 1][0] - pts[i][0], dz = pts[i + 1][1] - pts[i][1], dl = hyp(dx, dz) || 1
+      const rx = -dz / dl, rz = dx / dl, span = Math.max(1.2, w * 0.34), pw = w > 12 ? 1.5 : 1.15
+      const top = y - DECK_T + 0.1
+      if (top <= 0.4) continue
+      if (w >= 10) {
+        for (const side of [-1, 1]) {
+          const px = x + rx * side * span, pz = z + rz * side * span
+          b.box([px - dx / dl * pw * 0.5, pz - dz / dl * pw * 0.5], [px + dx / dl * pw * 0.5, pz + dz / dl * pw * 0.5], pw, -0.3, top, CONC, CONC, 0.45)
+        }
+      } else {
+        b.box([x - dx / dl * pw * 0.5, z - dz / dl * pw * 0.5], [x + dx / dl * pw * 0.5, z + dz / dl * pw * 0.5], pw, -0.3, top, CONC, CONC, 0.45)
+      }
+    }
+  }
+  b.pwv = old
+}
 
 // Where the travelled lanes of road r are, as the paint above lays them out (used by traffic.js): offsets (m, right of the
 // direction of travel, leftmost lane first) and the directions cars may drive (1 = along the line, -1 = against it).
@@ -99,7 +215,11 @@ export function laneOffsets(r) {
   return { lw, dirs: [1, -1], offs: nn % 2 === 0 ? Array.from({ length: nn / 2 }, (_, k) => (k + 0.5) * lw) : Array.from({ length: (nn - 1) / 2 }, (_, k) => lw + k * lw) }
 }
 
-export function paintRoads(b, roads) {
+export function paintRoads(b, roads, bridgeB = null) {
+  computeRoadHeights(roads)
+  const isElev = (r) => { if (!r.hy) return false; for (let i = 0; i < r.hy.length; i++) if (r.hy[i] > 0.05) return true; return false }
+  const flatRoads = bridgeB ? roads.filter((r) => !isElev(r)) : roads
+  const elevRoads = bridgeB ? roads.filter(isElev) : []
   // the graph: node id -> the ways through it. inc = incidences (a way's end counts 1, an interior pass 2): >= 3 is a junction
   const nodes = new Map()
   for (const r of roads) {
@@ -111,17 +231,18 @@ export function paintRoads(b, roads) {
   }
   const lanesOf = (r) => { const n = Math.max(1, r.nl || 2); return { n, lw: Math.min(LANE_W, (r.w - 0.6) / n) } }
   const laneHalf = (r) => (isMw(r.hw) || r.w - lanesOf(r).n * lanesOf(r).lw > 2.5 ? lanesOf(r).n * lanesOf(r).lw / 2 : r.w / 2)
+  const shoulder = (r) => laneHalf(r) * 2 < r.w - 1
   const byLevel = new Map()
-  for (const r of roads) { const l = levelOf(r); (byLevel.get(l) || byLevel.set(l, []).get(l)).push(r) }
+  for (const r of flatRoads) { const l = levelOf(r); (byLevel.get(l) || byLevel.set(l, []).get(l)).push(r) }
   for (const lvl of [...byLevel.keys()].sort((p, q) => p - q)) {
     const ways = byLevel.get(lvl).sort((p, q) => rankOf(p.hw) - rankOf(q.hw))
     // pavement, in two passes so a light shoulder never covers another road's dark lanes: every way's full width (shoulders
     // light, others dark), round joins where ways meet or bend; then the travelled lanes of the roads that have shoulders
     b.pwv = 0
-    const shoulder = (r) => laneHalf(r) * 2 < r.w - 1
     const joins = []
     for (const n of nodes.values()) {
       if (n.ways.length < 2 || Math.min(...n.ways.map(levelOf)) !== lvl) continue
+      if (n.ways.every(isElev)) continue
       if (n.inc === 2 && n.ways.length === 2) { // a plain continuation: only if it bends
         const dirs = n.ways.map((r) => { const j = r.line.findIndex((q) => q === n.pos); const a = r.line[Math.max(0, j - 1)], c = r.line[Math.min(r.line.length - 1, j + 1)]; return j === 0 ? [c[0] - n.pos[0], c[1] - n.pos[1]] : [n.pos[0] - a[0], n.pos[1] - a[1]] })
         const cs = (dirs[0][0] * dirs[1][0] + dirs[0][1] * dirs[1][1]) / ((hyp(...dirs[0]) * hyp(...dirs[1])) || 1)
@@ -170,6 +291,31 @@ export function paintRoads(b, roads) {
       }
     }
     b.pwv = 0
+  }
+  // 3D elevated bridges and their smooth ramped approaches
+  if (bridgeB && elevRoads.length) {
+    for (const r of elevRoads.sort((p, q) => levelOf(p) - levelOf(q))) {
+      drawBridgeStructure(bridgeB, r, r.hy)
+      strip(bridgeB, r.line, r.w, roadKind(r.hw), shoulder(r) ? 0.85 : 0.5, 0, r.hy, 0.04)
+      if (shoulder(r)) strip(bridgeB, r.line, laneHalf(r) * 2, roadKind(r.hw), 0.5, 0, r.hy, 0.07)
+      if (rankOf(r.hw) === 0) continue
+      const pts = r.line, cl = cumLen(pts), len = cl.at(-1)
+      if (len < 3) continue
+      const ranges = [[0, len]], { n, lw } = lanesOf(r), R = n * lw, dy = shoulder(r) ? 0.12 : 0.09
+      const line = (off, w, kind, dash = 0) => paint(bridgeB, offsetLine(pts, off), cl, ranges, w, kind, dash, 12, r.hy, dy)
+      const major = rankOf(r.hw) >= 2
+      if (r.oneway) {
+        line(R / 2, 0.3, WHITE); line(-R / 2, 0.3, YELLOW)
+        for (let i = 1; i < n; i++) line(-R / 2 + i * lw, 0.3, WHITE, 3)
+      } else {
+        const nn = Math.max(2, n)
+        if (major) { line(R / 2, 0.3, WHITE); line(-R / 2, 0.3, WHITE) }
+        if (rankOf(r.hw) === 1) line(0, 0.25, YELLOW)
+        else if (nn % 2 === 0) { line(0.22, 0.22, YELLOW); line(-0.22, 0.22, YELLOW); for (let j = 1; j < nn / 2; j++) { line(j * lw, 0.3, WHITE, 3); line(-j * lw, 0.3, WHITE, 3) } }
+        else { line(lw / 2, 0.25, YELLOW); line(-lw / 2, 0.25, YELLOW); for (let j = 1; j < (nn - 1) / 2; j++) { line(lw / 2 + j * lw, 0.3, WHITE, 3); line(-lw / 2 - j * lw, 0.3, WHITE, 3) } }
+      }
+    }
+    bridgeB.pwv = 0
   }
 }
 

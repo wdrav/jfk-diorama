@@ -554,7 +554,7 @@ function buildAirport(ap, withGround = true, extra = null, land = null) {
   }
   // roads, runways and taxiways with their markings (markings.js): flat layers, drawn in the order of L's keys
   const runways = mergeRunways(ap.features)
-  paintRoads(L.road, roads)
+  paintRoads(L.road, roads, b)
   for (const rw of runways) paintRunway(L, lights, rw)
   paintTaxiways(L, taxis, runways, aprons)
   // Where the map data stops: the buildings were fetched for a box and clipped to a circle (CLIP). Outside it the
