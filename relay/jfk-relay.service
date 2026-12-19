@@ -1,0 +1,23 @@
+# systemd unit for the relay on a small Linux server (see relay/deploy.sh). Secrets live in /etc/jfk-relay.env.
+[Unit]
+Description=JFK Diorama relay (ADS-B feeds -> jfkdiorama.com)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=relay
+WorkingDirectory=/opt/jfk-relay
+EnvironmentFile=/etc/jfk-relay.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 scripts/serve.py
+Restart=always
+RestartSec=10
+# hardening: read-only system, writable only its own cache dir
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/jfk-relay/cache
+
+[Install]
+WantedBy=multi-user.target

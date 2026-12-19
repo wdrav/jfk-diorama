@@ -186,6 +186,13 @@ printf 'RELAY_URL=https://YOUR-DOMAIN/api/ingest\nRELAY_KEY=%s\n' "$KEY" > ~/.co
 set -a; . ~/.config/jfk-diorama/relay.env; set +a; python3 scripts/serve.py
 ```
 
+**Where the relay runs:** a Hetzner Cloud server (cx23, Helsinki, ~EUR 6.50/month) as the `jfk-relay` systemd
+service (`relay/jfk-relay.service`: unprivileged user, read-only system, restarts on failure and at boot). Update or
+reinstall it with `relay/deploy.sh` (it copies only the relay's files; the secret goes once, over SSH, into
+`/etc/jfk-relay.env`). Logs: `ssh root@SERVER journalctl -u jfk-relay -f`. Datacenter IPs work with both feeds (tested
+from Azure and Hetzner); only Cloudflare's network is refused. `relay/Dockerfile` and the macOS LaunchAgent are
+alternatives.
+
 adsb.lol without a key allows 500 requests a day per IP, so the relay asks it every 3 minutes; adsb.fi carries the
 live data (one request every 4 s).
 
