@@ -26,7 +26,10 @@ const EVERY = { 'adsb.fi': 4, 'adsb.lol': 10 } // seconds between requests to ea
 const BACKOFF = 30, KEEP = 60, GROUND_KM = 5    // after an error wait 30 s; reuse a feed's last good reply up to 60 s
 const TRACK_CAP = 2400, TRACK_FORGET = 15 * 60, TRACK_BEAT = 60
 const REMEMBER_H = 3, STAND_M = 45, SAME_STAND_M = 30
-const SAMPLE_S = 5, IDLE_S = 15 * 60, SAVE_S = 60, PUSH_FRESH_S = 20 // a relay push counts as current for 20 s
+// SAVE_S: tracks are written to storage every 5 min (one row per moving plane per save, ~20k rows/day; every minute
+// came close to the free plan's 100k rows written per day). A restart loses at most the last 5 min of paths.
+const SAMPLE_S = 5, IDLE_S = 15 * 60, SAVE_S = 300, PUSH_FRESH_S = 20 // a relay push counts as current for 20 s
+const EDGE_CACHE_S = 3 // /api/live is cached this long in each Cloudflare location, so visitors share one object call
 const UA = { 'User-Agent': 'jfk-diorama (personal, non-commercial; https://github.com/wdrav/jfk-diorama)' }
 
 // local metres around JFK (x east, z south), as scripts/fetch_data.py proj()
@@ -59,7 +62,8 @@ export class Feed extends DurableObject {
     const path = new URL(request.url).pathname, now = Date.now() / 1000
     if (path === '/api/ingest') return this.ingest(request)
     this.lastVisit = now
-    if (!(await this.ctx.storage.getAlarm())) await this.ctx.storage.setAlarm(Date.now() + SAMPLE_S * 1000)
+    // the alarm only samples when no relay is pushing (pushes already update tracks); each alarm is a billed request
+    if (!this.relayFresh() && !(await this.ctx.storage.getAlarm())) await this.ctx.storage.setAlarm(Date.now() + SAMPLE_S * 1000)
     try {
       if (path === '/api/live') return json(await this.live())
       if (path === '/api/tracks') return json(this.tracksBody())
@@ -69,9 +73,11 @@ export class Feed extends DurableObject {
     }
   }
 
+  relayFresh() { return !!this.pushed && Date.now() / 1000 - this.pushed.t < PUSH_FRESH_S }
+
   async alarm() { // keep tracks growing while someone is (or was recently) watching; then stop polling
     const now = Date.now() / 1000
-    if (now - (this.lastVisit || 0) > IDLE_S) { await this.save(true); return }
+    if (now - (this.lastVisit || 0) > IDLE_S || this.relayFresh()) { await this.save(true); return } // idle, or the relay took over
     try { await this.live() } catch { /* both feeds down: try again next time */ }
     if (now - this.saved > SAVE_S) await this.save()
     await this.ctx.storage.setAlarm(Date.now() + SAMPLE_S * 1000)
@@ -187,7 +193,20 @@ export class Feed extends DurableObject {
 export default {
   async fetch(request, env) { // static files never reach here (assets are matched first); everything else is /api or 404
     const { pathname } = new URL(request.url)
-    if (pathname.startsWith('/api/')) return env.FEED.get(env.FEED.idFromName('jfk')).fetch(request)
+    const object = () => env.FEED.get(env.FEED.idFromName('jfk')).fetch(request)
+    if (pathname === '/api/live' && request.method === 'GET') { // shared per location for a few seconds (Cache API)
+      const cache = caches.default, key = new Request(new URL('/api/live', request.url).toString())
+      const hit = await cache.match(key)
+      if (hit) return new Response(hit.body, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Edge-Cache': 'hit' } })
+      const r = await object()
+      if (r.ok) {
+        const body = await r.text()
+        await cache.put(key, new Response(body, { headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${EDGE_CACHE_S}` } }))
+        return new Response(body, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Edge-Cache': 'miss' } })
+      }
+      return r
+    }
+    if (pathname.startsWith('/api/')) return object()
     return env.ASSETS.fetch(request)
   },
 }
