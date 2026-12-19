@@ -102,12 +102,12 @@ const rankOf = (hw) => isMw(hw) ? 4 : /^(primary|secondary)/.test(hw) ? 3 : hw.s
 const levelOf = (r) => (r.tunnel ? -1 : (r.layer || 0) + (r.bridge ? 1 : 0))
 const roadKind = (hw) => (rankOf(hw) >= 3 || isLink(hw) ? 3 : 4)
 const LANE_W = 3.6
-const bridgeDeck = (r) => (!r.bridge || r.tunnel ? 0 : Math.max(1, Math.min(2, r.layer || 1)) * 6.0)
+const bridgeDeck = (r) => (!r.bridge || r.tunnel ? 0 : Math.max(1, Math.min(2, r.layer || 1)) === 2 ? 9.5 : 5.5)
 const smooth01 = (t) => { const c = t < 0 ? 0 : t > 1 ? 1 : t; return c * c * (3 - 2 * c) }
 
 // Per-vertex road deck height (metres) for bridges and their smooth abutment ramps. Populates r.hy on every road.
-// Bridge ways sit at 6 m (layer 1) or 12 m (layer 2). At a simple degree-2 continuation between a bridge and a ground
-// road, the deck stays full height across the abutment and the ground approach ramps smoothly down over ~55 m.
+// Bridge ways sit at 5.5 m (layer 1) or 9.5 m (layer 2). Every shared node gets ONE single height nodeH[id] so no two
+// connected ways ever step or clip at a join.
 export function computeRoadHeights(roads) {
   const nodeWays = new Map()
   for (const r of roads) {
@@ -116,9 +116,9 @@ export function computeRoadHeights(roads) {
   }
   const nodeH = new Map()
   for (const [id, ws] of nodeWays) {
-    let maxB = 0, allB = true
-    for (const w of ws) { const h = bridgeDeck(w); if (h > 0) maxB = Math.max(maxB, h); else allB = false }
-    if (maxB > 0) nodeH.set(id, (allB || ws.length === 2) ? maxB : 0)
+    let sumB = 0, cntB = 0, allB = true
+    for (const w of ws) { const h = bridgeDeck(w); if (h > 0) { sumB += h; cntB++ } else allB = false }
+    if (cntB > 0) nodeH.set(id, (allB || ws.length === 2) ? sumB / cntB : 0)
   }
   for (const r of roads) {
     const n = r.line.length, hy = new Float32Array(n)
@@ -129,23 +129,28 @@ export function computeRoadHeights(roads) {
     const deck = bridgeDeck(r)
     const h0 = nodeH.get(r.nodes[0]) || 0, h1 = nodeH.get(r.nodes[r.nodes.length - 1]) || 0
     if (deck > 0) {
-      const ramp = Math.min(30, len * 0.4)
-      for (let i = 0; i < n; i++) {
-        let y = deck
-        if (h0 < deck && ramp > 0 && cl[i] < ramp) y = Math.min(y, h0 + (deck - h0) * smooth01(cl[i] / ramp))
-        if (h1 < deck && ramp > 0 && len - cl[i] < ramp) y = Math.min(y, h1 + (deck - h1) * smooth01((len - cl[i]) / ramp))
-        hy[i] = y
+      const ramp = Math.min(40, len * 0.5)
+      if (Math.abs(h0 - deck) > 0.05 && Math.abs(h1 - deck) > 0.05 && len <= 80) {
+        for (let i = 0; i < n; i++) hy[i] = h0 + (h1 - h0) * smooth01(cl[i] / len)
+      } else {
+        for (let i = 0; i < n; i++) {
+          let y = deck
+          if (Math.abs(h0 - deck) > 0.05 && ramp > 0 && cl[i] < ramp) y = h0 + (deck - h0) * smooth01(cl[i] / ramp)
+          else if (Math.abs(h1 - deck) > 0.05 && ramp > 0 && len - cl[i] < ramp) y = h1 + (deck - h1) * smooth01((len - cl[i]) / ramp)
+          hy[i] = y
+        }
       }
     } else if (h0 > 0 || h1 > 0) {
       const ramp = Math.min(55, len)
-      for (let i = 0; i < n; i++) {
-        let y = 0
-        if (h0 > 0 && h1 > 0 && len < 110) y = h0 + (h1 - h0) * smooth01(cl[i] / len)
-        else {
+      if (h0 > 0 && h1 > 0 && len < 110) {
+        for (let i = 0; i < n; i++) hy[i] = h0 + (h1 - h0) * smooth01(cl[i] / len)
+      } else {
+        for (let i = 0; i < n; i++) {
+          let y = 0
           if (h0 > 0 && cl[i] < ramp) y = Math.max(y, h0 * (1 - smooth01(cl[i] / ramp)))
           if (h1 > 0 && len - cl[i] < ramp) y = Math.max(y, h1 * (1 - smooth01((len - cl[i]) / ramp)))
+          hy[i] = y
         }
-        hy[i] = y
       }
     }
   }
