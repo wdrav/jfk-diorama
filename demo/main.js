@@ -664,15 +664,22 @@ function buildAirport(ap, withGround = true, extra = null, land = null) {
 // ---------------------------------------------------------------- aircraft
 const labelsEl = $('#labels')
 // Parked aircraft: ADS-B heading is stale on the ground, so put them on the nearest OSM stand
-// lead-in line (within 45 m), nose at the end nearest a terminal.
-// Terminal 4 only exists as an OSM relation (jfk_extra.json), so its outline has to count too: without it every T4 stand
-// found no terminal within hundreds of metres and the nose end was picked at random (planes parked backwards).
+// lead-in line (within 45 m). Which end is the nose (gate) end, in priority order (checked against the data: the first two
+// agree on all 153 stands that have both; the OSM way direction is "towards the gate" at 86% of the stands that have either):
+//  1. a jet bridge's aircraft end within 60 m of one end (the end clearly nearer, by 15 m+);
+//  2. a terminal outline within 150 m of one end (same margin; Terminal 4 only exists in jfk_extra.json, so count that too);
+//  3. otherwise the way's last point, which is how OSM mappers draw it at remote / cargo / GA stands.
 function standSnapper(ap, extra = null) {
-  const tv = [...ap.features.filter((f) => f.k === 'terminal').flatMap((f) => f.p), ...(extra?.features || []).filter((f) => f.k === 'terminal' && f.ring).flatMap((f) => f.ring)]
-  const nearT = ([x, z]) => tv.reduce((m, [a, b]) => Math.min(m, Math.hypot(a - x, b - z)), Infinity)
+  const near = (pts, reach) => (p0, p1) => {
+    const d = (q) => pts.reduce((m, [a, b]) => Math.min(m, Math.hypot(a - q[0], b - q[1])), Infinity)
+    const d0 = d(p0), d1 = d(p1)
+    return Math.min(d0, d1) > reach || Math.abs(d0 - d1) < 15 ? 0 : d0 < d1 ? -1 : 1 // -1: p0 is the nose end, 1: p1, 0: can't tell
+  }
+  const jb = near((extra?.features || []).filter((f) => f.k === 'jet_bridge').map((f) => f.line[f.line.length - 1]), 60)
+  const term = near([...ap.features.filter((f) => f.k === 'terminal').flatMap((f) => f.p), ...(extra?.features || []).filter((f) => f.k === 'terminal' && f.ring).flatMap((f) => f.ring)], 150)
   const segs = ap.features.filter((f) => f.k === 'parking_position' && f.p.length > 1).map((f) => {
     const p0 = f.p[0], p1 = f.p[f.p.length - 1]
-    return nearT(p0) < nearT(p1) ? [p1, p0] : [p0, p1] // [outer end, gate end]
+    return (jb(p0, p1) || term(p0, p1) || 1) < 0 ? [p1, p0] : [p0, p1] // [outer end, gate end]
   })
   return (x, z) => {
     let best = null, bd = 45
