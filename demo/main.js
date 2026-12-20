@@ -9,6 +9,7 @@ import { createTraffic } from './traffic.js'
 import { createGround } from './ground.js'
 import { paintRoads, paintRunway, paintTaxiways, mergeRunways } from './markings.js'
 import { createMiniMap, distanceKm } from './minimap.js'
+import buildTWA, { ORIGIN as TWA_AT, REPLACES as TWA_REPLACES, PRISMS as TWA_PRISMS } from './landmarks/twa.js'
 
 THREE.ColorManagement.enabled = false // author colours = screen colours (it's a style demo)
 const $ = (s) => document.querySelector(s)
@@ -497,9 +498,13 @@ function buildAirport(ap, withGround = true, extra = null, land = null) {
   grp.add(ground)
   }
   const lights = [], roofs = roofGrid(), prisms = [], CLIP = withGround ? 4200 : Infinity, taxis = [], aprons = [], roads = []
+  // The hand-built TWA Flight Center (landmarks/twa.js) replaces these OSM outlines: the head house, its two flight tubes and the two
+  // hotel wings (by vertex count and centroid: they carry no tags). Only where the airport is drawn with its real ground.
+  const replaced = (r) => withGround && TWA_REPLACES.some(([n, [cx, cz]]) => Math.abs(r.length - n) <= 1 && Math.hypot(r.reduce((t, q) => t + q[0], 0) / r.length - cx, r.reduce((t, q) => t + q[1], 0) / r.length - cz) < 3)
   ap.features.forEach((f, i) => {
     if (f.k === 'building' && Math.hypot(...f.p[0]) > CLIP) return
     const ring = f.closed ? f.p.slice(0, -1) : f.p
+    if (f.closed && ring.length > 2 && replaced(ring)) return
     switch (f.k) {
       case 'apron': if (f.closed && ring.length > 2) { L.apron.polygon(ring, 0.2, 5, rand(i)); aprons.push(ring) } break
       case 'taxiway': taxis.push(f.p); break
@@ -541,7 +546,7 @@ function buildAirport(ap, withGround = true, extra = null, land = null) {
       continue
     }
     const ring = open(f.ring), holes = f.holes.map(open)
-    if (ring.length < 3 || Math.hypot(...ring[0]) > CLIP) continue
+    if (ring.length < 3 || Math.hypot(...ring[0]) > CLIP || replaced(ring)) continue
     if (f.k === 'apron') { L.apron.polygon(ring, 0.2, 5, 0.5, holes); aprons.push(ring) }
     else if (f.k === 'parking' && !(f.n?.includes('Garage') || f.h !== 7)) L.parking.polygon(ring, 0.05, 5, 0.3, holes)
     else { // terminal / hangar / garage: extrude, unless it's a part already drawn from the way data
@@ -551,6 +556,10 @@ function buildAirport(ap, withGround = true, extra = null, land = null) {
       else b.extrude(r, 0, h, ...({ hangar: [14, 14] }[f.k] ?? [1, 2]), rand(i + 7e4), true)
       roofs.mark(r, h); prisms.push([r, h]); rooftopPlant(b, r, h + (f.k === 'terminal' ? 0.6 : 0), i + 7e4)
     }
+  }
+  if (withGround) { // TWA Flight Center + hotel wings: the module draws with b.tri/b.quad(…, kind); the scene's Builder also wants a shade
+    buildTWA({ tri: (p, q, r, k) => b.tri(p, q, r, k, 0.5), quad: (p, q, r, t, k) => b.quad(p, q, r, t, k, 0.5) }, { at: TWA_AT })
+    for (const [r, h] of TWA_PRISMS()) { roofs.mark(r, h); prisms.push([r, h]) }
   }
   // roads, runways and taxiways with their markings (markings.js): flat layers, drawn in the order of L's keys
   const runways = mergeRunways(ap.features)
@@ -896,9 +905,9 @@ const terminalSigns = (() => {
   })
 })()
 
-// Live aircraft: /api/live (scripts/serve.py locally, a Cloudflare Worker on the site) every 5 s. Without it, the
+// Live aircraft: /api/live (scripts/serve.py locally, a Cloudflare Worker on the site) every 3 s. Without it, the
 // saved snapshot plays on a 2-minute loop.
-const LIVE_URL = params.get('live') ?? './api/live', POLL_MS = 5000
+const LIVE_URL = params.get('live') ?? './api/live', POLL_MS = 3000
 async function poll() {
   // A hidden tab (another tab in front, window minimised) doesn't poll: each poll is a billed Worker request, and
   // nobody is watching. It resumes at once when the tab is shown again.
