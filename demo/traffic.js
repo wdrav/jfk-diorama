@@ -4,7 +4,7 @@
 // shader. Simulation: a directed graph from the roads' shared node ids, right-hand lanes at the offsets markings.js paints,
 // IDM car-following per lane, a random walk at junctions. All state is in typed arrays; nothing allocates per frame.
 import * as THREE from 'three'
-import { laneOffsets, offsetLine, mergeRunways } from './markings.js'
+import { laneOffsets, laneLine, mergeRunways } from './markings.js'
 
 const params = new URLSearchParams(location.search)
 const DRIVE = new Set(['motorway', 'motorway_link', 'trunk', 'trunk_link', 'primary', 'primary_link', 'secondary', 'secondary_link', 'tertiary', 'tertiary_link', 'unclassified', 'residential', 'living_street', 'service'])
@@ -276,10 +276,11 @@ export function createTraffic(world, features, apFeatures, opts = {}) {
     const lane = (e, k) => {
       let L = e.lanes[k]; if (L) return L
       const w = e.way; w.ll ||= {}
-      const key = (e.dir > 0 ? 0 : 1) * 16 + k, line = (w.ll[key] ||= offsetLine(w.line, e.dir * e.offs[k]))
-      const hy = w.hy, p = [], py = []
-      if (e.dir > 0) for (let i = e.i0; i <= e.i1; i++) { p.push(line[i]); py.push(hy ? hy[i] : 0) }
-      else for (let i = e.i1; i >= e.i0; i--) { p.push(line[i]); py.push(hy ? hy[i] : 0) }
+      const key = (e.dir > 0 ? 0 : 1) * 16 + k, ll = (w.ll[key] ||= laneLine(w, e.dir, k))   // follows tapers / ramps (markings.js)
+      const line = ll.pts, hy = ll.hy, vi = ll.vi, p = [], py = []
+      const a = vi ? vi[e.i0] : e.i0, c = vi ? vi[e.i1] : e.i1
+      if (e.dir > 0) for (let i = a; i <= c; i++) { p.push(line[i]); py.push(hy ? hy[i] : 0) }
+      else for (let i = c; i >= a; i--) { p.push(line[i]); py.push(hy ? hy[i] : 0) }
       const q = [p[0]], qy = [py[0]]
       for (let i = 1; i < p.length; i++) if (Math.hypot(p[i][0] - q.at(-1)[0], p[i][1] - q.at(-1)[1]) > 0.05) { q.push(p[i]); qy.push(py[i]) }
       if (q.length < 2) { q.push([q[0][0] + e.s0[0] * 0.1, q[0][1] + e.s0[1] * 0.1]); qy.push(qy[0]) }
