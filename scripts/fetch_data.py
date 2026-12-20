@@ -298,6 +298,30 @@ def airport(name, origin, bb, buildings=True):
     print("  ", Counter(f["k"] for f in feats))
 
 
+def tidy_roads(name="jfk"):
+    """Landside/airside service-road clutter, patched into the saved JSON (no network). Run on its own with `fetch_data.py roads`.
+    - one-lane service roads are drawn 3.6 m wide (OSM-derived 4.6 m made them read as wide unpainted strips next to the painted ramps);
+    - short service stubs are dropped: a way under 20 m with a dangling end (no other way shares that node), or an isolated one under 40 m.
+    Bridges and tunnels are never touched. Not idempotent for the dangling test (dropping a stub can expose another), so it runs once per fetch."""
+    from collections import Counter
+    ex = json.load(open(f"{OUT}/{name}_extra.json"))
+    roads = [f for f in ex["features"] if f["k"] == "road"]
+    uses = Counter(n for f in roads for n in f["nodes"])
+    length = lambda f: sum(math.hypot(f["line"][i + 1][0] - f["line"][i][0], f["line"][i + 1][1] - f["line"][i][1]) for i in range(len(f["line"]) - 1))
+    drop, thin = set(), 0
+    for f in roads:
+        if f["hw"] != "service" or f.get("bridge") or f.get("tunnel"):
+            continue
+        dang = (uses[f["nodes"][0]] == 1) + (uses[f["nodes"][-1]] == 1)
+        if (dang == 1 and length(f) < 20) or (dang == 2 and length(f) < 40):
+            drop.add(id(f)); continue
+        if (f.get("nl") or 1) <= 1 and f["w"] > 3.6:
+            f["w"] = 3.6; thin += 1
+    ex["features"] = [f for f in ex["features"] if id(f) not in drop]
+    json.dump(ex, open(f"{OUT}/{name}_extra.json", "w"))
+    print(f"  service roads: {len(drop)} stubs dropped, {thin} one-lane roads narrowed to 3.6 m")
+
+
 def fix_terminal_heights(name="jfk"):
     """Terminal heights, patched into the saved JSON (no network). OSM has no building:part data at JFK and NYC's height_roof is
     the whole bin's maximum (towers included: T4 reads 97 m), so heights come from OSM only:
@@ -328,16 +352,18 @@ if __name__ == "__main__":
     import sys
     if sys.argv[1:] == ["heights"]:
         fix_terminal_heights(); sys.exit()
+    if sys.argv[1:] == ["roads"]:
+        tidy_roads(); sys.exit()
     if sys.argv[1:] == ["planes"]:  # just refresh the fallback snapshot
         planes("jfk", JFK, 10, also_lol=True); sys.exit()
     if sys.argv[1:] == ["ground"]:  # just the land cover and the water mask
         landcover("jfk", JFK, "40.615,-73.835,40.668,-73.738")
         water_mask("jfk", JFK, 40.700, 40.575, -73.880, -73.675, W=1024, H=1024, z=15); sys.exit()
     if sys.argv[1:] == ["extra"]:  # just the extras (roads, parking, jet bridges, ...): jfk_extra.json
-        airport_extra("jfk", JFK, "40.615,-73.835,40.668,-73.738"); fix_terminal_heights(); sys.exit()
+        airport_extra("jfk", JFK, "40.615,-73.835,40.668,-73.738"); fix_terminal_heights(); tidy_roads(); sys.exit()
     airport("jfk", JFK, "40.615,-73.835,40.668,-73.738"); time.sleep(1.5)
     planes("jfk", JFK, 10, also_lol=True)
     airport_extra("jfk", JFK, "40.615,-73.835,40.668,-73.738")
-    fix_terminal_heights()
+    fix_terminal_heights(); tidy_roads()
     landcover("jfk", JFK, "40.615,-73.835,40.668,-73.738")
     water_mask("jfk", JFK, 40.700, 40.575, -73.880, -73.675, W=1024, H=1024, z=15)  # ~17 m per pixel
