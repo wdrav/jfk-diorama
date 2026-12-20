@@ -298,17 +298,46 @@ def airport(name, origin, bb, buildings=True):
     print("  ", Counter(f["k"] for f in feats))
 
 
+def fix_terminal_heights(name="jfk"):
+    """Terminal heights, patched into the saved JSON (no network). OSM has no building:part data at JFK and NYC's height_roof is
+    the whole bin's maximum (towers included: T4 reads 97 m), so heights come from OSM only:
+    - a terminal relation with no height (T5's and T8's parts) takes the tallest height tagged on a same-named terminal;
+    - terminals still under construction (no data anywhere) get a flat estimate, instead of leaning on the renderer's fallback.
+    Run on its own with `fetch_data.py heights`; also runs after a full fetch."""
+    import re
+    ap, ex = (json.load(open(f"{OUT}/{name}_{k}.json")) for k in ("airport", "extra"))
+    canon = lambda n: (re.sub(r"^Terminl", "Terminal", n or "").strip() or None)
+    UNDER_CONSTRUCTION = {"New Terminal 1": 20.0, "Terminal 6": 20.0}
+    known = {}
+    for f in ap["features"] + ex["features"]:
+        if f["k"] == "terminal" and f.get("h", 0) > 8 and canon(f.get("n")):
+            known[canon(f["n"])] = max(known.get(canon(f["n"]), 0), f["h"])
+    fixed = []
+    for f in ap["features"] + ex["features"]:
+        if f["k"] != "terminal" or f.get("h", 0) > 8:
+            continue
+        n = canon(f.get("n"))
+        h = UNDER_CONSTRUCTION.get(n) or known.get(n)
+        if h:
+            fixed.append((n, f["h"], h)); f["h"] = h
+    json.dump(ap, open(f"{OUT}/{name}_airport.json", "w")); json.dump(ex, open(f"{OUT}/{name}_extra.json", "w"))
+    print("  terminal heights:", fixed)
+
+
 if __name__ == "__main__":
     import sys
+    if sys.argv[1:] == ["heights"]:
+        fix_terminal_heights(); sys.exit()
     if sys.argv[1:] == ["planes"]:  # just refresh the fallback snapshot
         planes("jfk", JFK, 10, also_lol=True); sys.exit()
     if sys.argv[1:] == ["ground"]:  # just the land cover and the water mask
         landcover("jfk", JFK, "40.615,-73.835,40.668,-73.738")
         water_mask("jfk", JFK, 40.700, 40.575, -73.880, -73.675, W=1024, H=1024, z=15); sys.exit()
     if sys.argv[1:] == ["extra"]:  # just the extras (roads, parking, jet bridges, ...): jfk_extra.json
-        airport_extra("jfk", JFK, "40.615,-73.835,40.668,-73.738"); sys.exit()
+        airport_extra("jfk", JFK, "40.615,-73.835,40.668,-73.738"); fix_terminal_heights(); sys.exit()
     airport("jfk", JFK, "40.615,-73.835,40.668,-73.738"); time.sleep(1.5)
     planes("jfk", JFK, 10, also_lol=True)
     airport_extra("jfk", JFK, "40.615,-73.835,40.668,-73.738")
+    fix_terminal_heights()
     landcover("jfk", JFK, "40.615,-73.835,40.668,-73.738")
     water_mask("jfk", JFK, 40.700, 40.575, -73.880, -73.675, W=1024, H=1024, z=15)  # ~17 m per pixel
