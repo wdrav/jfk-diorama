@@ -105,57 +105,83 @@ const rankOf = (hw) => isMw(hw) ? 4 : /^(primary|secondary)/.test(hw) ? 3 : hw.s
 const levelOf = (r) => (r.tunnel ? -1 : (r.layer || 0) + (r.bridge ? 1 : 0))
 const roadKind = (hw) => (rankOf(hw) >= 3 || isLink(hw) ? 3 : 4)
 const LANE_W = 3.6
+const painted = (r) => rankOf(r.hw) > 0 || ((r.nl || 1) >= 2 && r.w >= 7)   // wide service roads get lane paint too (no edge lines), so no strip reads as unfinished
 const bridgeDeck = (r) => (!r.bridge || r.tunnel ? 0 : Math.max(1, Math.min(2, r.layer || 1)) === 2 ? 9.5 : 5.5)
 const smooth01 = (t) => { const c = t < 0 ? 0 : t > 1 ? 1 : t; return c * c * (3 - 2 * c) }
 
-// Per-vertex road deck height (metres) for bridges and their smooth abutment ramps. Populates r.hy on every road.
-// Bridge ways sit at 5.5 m (layer 1) or 9.5 m (layer 2). Every shared node gets ONE single height nodeH[id] so no two
-// connected ways ever step or clip at a join.
+// Road deck heights (metres). Bridge ways sit at 5.5 m (layer 1) or 9.5 m (layer 2). One shared height field makes every
+// ramp consistent: the nodes where a deck ends on the ground road it continues into are PINNED at deck height, and each
+// pin sinks at RAMP_GRADE along the ground ways leaving it (graph distance, so a ramp keeps falling across the next way
+// instead of stopping at a node). A bridge way that ends where it meets several ground ways (a junction) comes down to
+// the ground by itself. Populates r.hy (per original vertex) and r.hyf (arclength -> height, null on flat roads) so the
+// profile can sample a ramp as finely as it needs; consumers draw / drive on the profile (r.prof).
+const RAMP_GRADE = 0.1
+const rampLen = (H) => H / RAMP_GRADE
+const ramp = (H, d) => { const R = rampLen(H); return d >= R ? 0 : H * (1 - smooth01(d / R)) }
 export function computeRoadHeights(roads) {
   const nodeWays = new Map()
   for (const r of roads) {
     if (r.tunnel || !r.nodes?.length) continue
     for (const id of r.nodes) { let a = nodeWays.get(id); if (!a) nodeWays.set(id, a = []); if (!a.includes(r)) a.push(r) }
   }
-  const nodeH = new Map()
+  const pin = new Map(), levels = new Set()
   for (const [id, ws] of nodeWays) {
     let sumB = 0, cntB = 0, allB = true
     for (const w of ws) { const h = bridgeDeck(w); if (h > 0) { sumB += h; cntB++ } else allB = false }
-    if (cntB > 0) nodeH.set(id, (allB || ws.length === 2) ? sumB / cntB : 0)
+    if (cntB > 0 && (allB || ws.length === 2)) { const h = sumB / cntB; pin.set(id, h); levels.add(h) }
   }
+  // graph distance (along ground ways only) from the nearest pin of each level
+  const adj = new Map()
+  const link = (a, c, d) => { let l = adj.get(a); if (!l) adj.set(a, l = []); l.push([c, d]) }
+  for (const r of roads) {
+    if (r.tunnel || !r.nodes?.length || bridgeDeck(r) > 0) continue
+    const cl = cumLen(r.line)
+    for (let i = 0; i < r.nodes.length - 1; i++) { const d = cl[i + 1] - cl[i]; link(r.nodes[i], r.nodes[i + 1], d); link(r.nodes[i + 1], r.nodes[i], d) }
+  }
+  const dist = new Map()    // level -> Map(node -> distance)
+  for (const H of levels) {
+    const R = rampLen(H), D = new Map(), q = []
+    for (const [id, h] of pin) if (h === H) { D.set(id, 0); q.push(id) }
+    while (q.length) {
+      const a = q.shift(), da = D.get(a)
+      for (const [c, d] of adj.get(a) || []) if (da + d < R && da + d < (D.get(c) ?? Infinity)) { D.set(c, da + d); q.push(c) }
+    }
+    dist.set(H, D)
+  }
+  const nodeH = (id) => { if (pin.has(id)) return pin.get(id); let m = 0; for (const [H, D] of dist) { const d = D.get(id); if (d !== undefined) m = Math.max(m, ramp(H, d)) } return m }
   for (const r of roads) {
     const n = r.line.length, hy = new Float32Array(n)
-    r.hy = hy
+    r.hy = hy; r.hyf = null
     if (r.tunnel || n < 2) continue
     const cl = cumLen(r.line), len = cl[n - 1]
     if (len < 0.5) continue
     const deck = bridgeDeck(r)
-    const h0 = nodeH.get(r.nodes[0]) || 0, h1 = nodeH.get(r.nodes[r.nodes.length - 1]) || 0
+    let f = null
     if (deck > 0) {
-      const ramp = Math.min(40, len * 0.5)
-      if (Math.abs(h0 - deck) > 0.05 && Math.abs(h1 - deck) > 0.05 && len <= 80) {
-        for (let i = 0; i < n; i++) hy[i] = h0 + (h1 - h0) * smooth01(cl[i] / len)
-      } else {
-        for (let i = 0; i < n; i++) {
-          let y = deck
-          if (Math.abs(h0 - deck) > 0.05 && ramp > 0 && cl[i] < ramp) y = h0 + (deck - h0) * smooth01(cl[i] / ramp)
-          else if (Math.abs(h1 - deck) > 0.05 && ramp > 0 && len - cl[i] < ramp) y = h1 + (deck - h1) * smooth01((len - cl[i]) / ramp)
-          hy[i] = y
+      const he = [nodeH(r.nodes[0]), nodeH(r.nodes[n - 1])]
+      if (Math.abs(he[0] - deck) > 0.05 || Math.abs(he[1] - deck) > 0.05) {
+        const both = Math.abs(he[0] - deck) > 0.05 && Math.abs(he[1] - deck) > 0.05
+        const Re = he.map((h) => Math.min(rampLen(Math.abs(deck - h)), len * (both ? 0.5 : 1)))
+        f = (s) => {
+          let dn = 0, up = 0
+          for (let e = 0; e < 2; e++) {
+            const diff = deck - he[e]; if (Math.abs(diff) <= 0.05) continue
+            const d = e ? len - s : s; if (d >= Re[e]) continue
+            const k = diff * (1 - smooth01(d / Re[e]))
+            if (k > 0) dn = Math.max(dn, k); else up = Math.max(up, -k)
+          }
+          return deck - dn + up
         }
-      }
-    } else if (h0 > 0 || h1 > 0) {
-      const ramp = Math.min(55, len)
-      if (h0 > 0 && h1 > 0 && len < 110) {
-        for (let i = 0; i < n; i++) hy[i] = h0 + (h1 - h0) * smooth01(cl[i] / len)
-      } else {
-        for (let i = 0; i < n; i++) {
-          let y = 0
-          if (h0 > 0 && cl[i] < ramp) y = Math.max(y, h0 * (1 - smooth01(cl[i] / ramp)))
-          if (h1 > 0 && len - cl[i] < ramp) y = Math.max(y, h1 * (1 - smooth01((len - cl[i]) / ramp)))
-          hy[i] = y
-        }
-      }
+      } else f = () => deck
+    } else {
+      const src = []
+      r.nodes.forEach((id, i) => { for (const [H, D] of dist) { const d = pin.has(id) && pin.get(id) === H ? 0 : D.get(id); if (d !== undefined) src.push([H, d, cl[i]]) } })
+      if (src.length) f = (s) => { let m = 0; for (const [H, d, s0] of src) m = Math.max(m, ramp(H, d + Math.abs(s - s0))); return m }
     }
+    if (!f) continue
+    for (let i = 0; i < n; i++) hy[i] = f(cl[i])
+    if (deck > 0 || hy.some((v) => v > 0.02)) r.hyf = f
+    else r.hy = hy
   }
 }
 
@@ -170,9 +196,10 @@ function drawBridgeStructure(b, r, hy) {
   for (let i = 0; i < n - 1; i++) {
     const y0 = hy[i], y1 = hy[i + 1]
     if (y0 < 0.05 && y1 < 0.05) continue
-    const openDeck = y0 >= 2.0 && y1 >= 2.0
-    const bot0 = openDeck ? Math.max(-0.2, y0 - DECK_T) : -0.25
-    const bot1 = openDeck ? Math.max(-0.2, y1 - DECK_T) : -0.25
+    // a retained embankment (solid to the ground) up to ~3 m, easing into a 1.15 m deck slab on piers by ~6 m: no notch where a ramp lifts off
+    const slab = (y) => { const T = y <= 3 ? y : DECK_T + (3 - DECK_T) * (1 - smooth01((y - 3) / 3)); return Math.max(-0.25, y - T) }
+    const openDeck = y0 >= 3.2 && y1 >= 3.2
+    const bot0 = y0 <= 0.3 ? -0.25 : slab(y0), bot1 = y1 <= 0.3 ? -0.25 : slab(y1)
     // Side walls (deck fascia or ramp embankment)
     b.quad([l[i][0], bot0, l[i][1]], [l[i][0], y0, l[i][1]], [l[i + 1][0], y1, l[i + 1][1]], [l[i + 1][0], bot1, l[i + 1][1]], CONC, 0.38)
     b.quad([rr[i + 1][0], bot1, rr[i + 1][1]], [rr[i + 1][0], y1, rr[i + 1][1]], [rr[i][0], y0, rr[i][1]], [rr[i][0], bot0, rr[i][1]], CONC, 0.38)
@@ -225,6 +252,25 @@ export function laneOffsets(r) {
   return { lw, dirs: [1, -1], offs: nn % 2 === 0 ? Array.from({ length: nn / 2 }, (_, k) => (k + 0.5) * lw) : Array.from({ length: (nn - 1) / 2 }, (_, k) => lw + k * lw) }
 }
 
+// The path of lane k (index into laneOffsets(r).offs) for cars driving in direction dir (1 / -1), following the drawn profile of
+// r (paintRoads sets r.prof): through tapers the lane slides with the paint to the matching lane of the narrower layout, on ramps
+// it carries the deck height. -> { pts, hy, vi } where vi[i] is the index of the way's original vertex i in pts (null: identity).
+// Roads without a profile (or with a plain one) cost one offsetLine, as before.
+export function laneLine(r, dir, k) {
+  const { offs } = laneOffsets(r), p = r.prof
+  if (!p || !p.vi) return { pts: offsetLine(p ? p.pts : r.line, dir * offs[k]), hy: p ? p.hy : r.hy, vi: null }
+  const off = p.pts.map(() => offs[k])
+  r.tp.forEach((t, e) => {
+    if (!t) return
+    const to = laneOffsets({ ...r, w: t.w, nl: t.n }).offs
+    // lane k of the wide end -> the lane at the same relative place in the narrow layout (two-way: counted from the centre line)
+    const kk = to.length === offs.length ? k : Math.min(to.length - 1, Math.round(k * (to.length - 1) / Math.max(1, offs.length - 1)))
+    const w = e ? p.e1 : p.e0
+    for (let i = 0; i < off.length; i++) off[i] += (to[kk] - offs[k]) * w[i]
+  })
+  return { pts: offsetLine(p.pts, off.map((v) => v * dir)), hy: p.hy, vi: p.vi }
+}
+
 // ---- width / lane transitions
 // Layout of the painted lines for n lanes of width lw: [{ key, off, w, kind, dash }]. Keys name the same line across lane
 // counts, so a taper can slide each line from its own position to the one it has in the target layout.
@@ -232,12 +278,12 @@ function lineSet(r, n, lw) {
   const R = n * lw, out = [], L = (key, off, w, kind, dash = 0) => out.push({ key, off, w, kind, dash })
   const major = rankOf(r.hw) >= 2
   if (r.oneway) {
-    L('eR', R / 2, 0.3, WHITE); L('eL', -R / 2, 0.3, YELLOW)
+    if (rankOf(r.hw) > 0) { L('eR', R / 2, 0.3, WHITE); L('eL', -R / 2, 0.3, YELLOW) }
     for (let i = 1; i < n; i++) L('d' + i, -R / 2 + i * lw, 0.3, WHITE, 3)
   } else {
     const nn = Math.max(2, n)
     if (major) { L('eR', R / 2, 0.3, WHITE); L('eL', -R / 2, 0.3, WHITE) }
-    if (rankOf(r.hw) === 1) L('c', 0, 0.25, YELLOW)
+    if (rankOf(r.hw) <= 1) L('c', 0, 0.25, YELLOW)
     else if (nn % 2 === 0) { L('cR', 0.22, 0.22, YELLOW); L('cL', -0.22, 0.22, YELLOW); for (let j = 1; j < nn / 2; j++) { L('dR' + j, j * lw, 0.3, WHITE, 3); L('dL' + j, -j * lw, 0.3, WHITE, 3) } }
     else { L('cR', lw / 2, 0.25, YELLOW); L('cL', -lw / 2, 0.25, YELLOW); for (let j = 1; j < (nn - 1) / 2; j++) { L('dR' + j, lw / 2 + j * lw, 0.3, WHITE, 3); L('dL' + j, -lw / 2 - j * lw, 0.3, WHITE, 3) } }
   }
@@ -255,6 +301,9 @@ function planTapers(roads, nodes) {
   for (const r of roads) { r.tp = [null, null]; r.len = r.line.length > 1 ? cumLen(r.line).at(-1) : 0 }
   const endOf = (r, id) => (r.nodes[0] === id ? 0 : r.nodes.at(-1) === id ? 1 : -1)
   const ok = (r) => !r.tunnel && r.len >= 10 && r.nodes[0] !== r.nodes.at(-1)
+  // same road level at node id: a ramp (ground way lifted at that end) counts as the deck it climbs to
+  const lift = (r, id) => { const e = endOf(r, id); return e >= 0 && r.hy && r.hy[e ? r.hy.length - 1 : 0] > 0.3 }
+  const sameLevel = (a, b, id) => levelOf(a) === levelOf(b) || (lift(a, id) || levelOf(a) > 0) && (lift(b, id) || levelOf(b) > 0)
   const away = (r, e) => { const p = r.line, k = p.length, a = e ? p[k - 1] : p[0], c = e ? p[k - 2] : p[1], l = hyp(c[0] - a[0], c[1] - a[1]) || 1; return [(c[0] - a[0]) / l, (c[1] - a[1]) / l] }
   const nl = (r) => Math.max(1, r.nl || 2)
   const setTp = (r, id, w, n, shift = null) => {
@@ -265,14 +314,14 @@ function planTapers(roads, nodes) {
     const ws = nd.ways
     if (nd.inc === 2 && ws.length === 2) {
       const [a, b] = ws
-      if (!ok(a) || !ok(b) || levelOf(a) !== levelOf(b) || !a.oneway !== !b.oneway) continue
+      if (!ok(a) || !ok(b) || !sameLevel(a, b, id) || !a.oneway !== !b.oneway) continue
       const dw = a.w - b.w
       if (Math.abs(dw) < 0.4 && nl(a) === nl(b)) continue
       const wide = dw > 0.4 ? a : dw < -0.4 ? b : nl(a) > nl(b) ? a : b, nar = wide === a ? b : a
       setTp(wide, id, Math.abs(dw) < 0.4 ? wide.w : nar.w, Math.min(nl(wide), nl(nar)))
     } else if (nd.inc === 3 && ws.length === 3) {
       const A = ws.find((r) => !r.oneway), os = ws.filter((r) => r.oneway)
-      if (!A || os.length !== 2 || A.w < 6 || !ws.every((r) => ok(r) && levelOf(r) === levelOf(A))) continue
+      if (!A || os.length !== 2 || A.w < 6 || !ws.every((r) => ok(r) && sameLevel(r, A, id))) continue
       const dA = away(A, endOf(A, id)), nr = [dA[1], -dA[0]]   // normal of the axis through the node
       const sd = os.map((o) => Math.sign(away(o, endOf(o, id))[0] * nr[0] + away(o, endOf(o, id))[1] * nr[1]))
       if (sd[0] * sd[1] >= 0) continue
@@ -286,9 +335,10 @@ function planTapers(roads, nodes) {
 // LA, per-vertex blend weights e0/e1 (0 away from the taper, 1 at the way's end) and the end values.
 function buildProfile(r, laneHalfOf) {
   const [t0, t1] = r.tp, pts = r.line, hy = r.hy, la0 = laneHalfOf(r) * 2
-  if (!t0 && !t1) return { pts, hy, cl: cumLen(pts), W: r.w, LA: la0, tapered: false, endW: [r.w, r.w], endLA: [la0, la0] }
+  if (!t0 && !t1 && !r.hyf) return { pts, hy, cl: cumLen(pts), W: r.w, LA: la0, tapered: false, endW: [r.w, r.w], endLA: [la0, la0], vi: null }
   const cl0 = cumLen(pts), len = cl0.at(-1), S = [...cl0]
   for (const [t, from] of [[t0, 0], [t1, len]]) if (t) for (let k = 1; k <= 8; k++) S.push(from === 0 ? t.T * k / 8 : len - t.T * k / 8)
+  if (r.hyf) { let prev = 0; for (const s of cl0) { for (let q = prev + 6; q < s - 3; q += 6) S.push(q); prev = s } } // ramps: a vertex every ~6 m
   S.sort((p, q) => p - q)
   const ss = S.filter((s, i) => i === 0 || s - S[i - 1] > 0.05)
   const P = [], H = [], cl = []
@@ -297,7 +347,7 @@ function buildProfile(r, laneHalfOf) {
     while (j < pts.length - 2 && s > cl0[j + 1]) j++
     const d = cl0[j + 1] - cl0[j] || 1, t = Math.min(1, Math.max(0, (s - cl0[j]) / d))
     P.push([pts[j][0] + (pts[j + 1][0] - pts[j][0]) * t, pts[j][1] + (pts[j + 1][1] - pts[j][1]) * t])
-    H.push(hy ? hy[j] + (hy[j + 1] - hy[j]) * t : 0); cl.push(s)
+    H.push(r.hyf ? r.hyf(s) : hy ? hy[j] + (hy[j + 1] - hy[j]) * t : 0); cl.push(s)
   }
   const m = P.length, W = new Array(m), LA = new Array(m), e0 = new Array(m), e1 = new Array(m)
   const w0 = t0 ? t0.w : r.w, w1 = t1 ? t1.w : r.w
@@ -310,7 +360,10 @@ function buildProfile(r, laneHalfOf) {
     LA[i] = Math.min(W[i], la0 + (lt0 - la0) * e0[i] + (lt1 - la0) * e1[i])
     for (const [t, e] of [[t0, e0[i]], [t1, e1[i]]]) if (t && t.shift && e) { P[i][0] += t.shift[0] * e; P[i][1] += t.shift[1] * e }
   }
-  return { pts: P, hy: hy ? H : null, cl, W, LA, e0, e1, tapered: true, endW: [W[0], W[m - 1]], endLA: [LA[0], LA[m - 1]] }
+  // vi[i]: the profile vertex of the way's original vertex i (traffic cuts its edges at the original vertices)
+  const vi = []; let k = 0
+  for (const c of cl0) { while (k < m - 1 && Math.abs(cl[k + 1] - c) < Math.abs(cl[k] - c)) k++; vi.push(k) }
+  return { pts: P, hy: hy ? H : null, cl, W, LA, e0, e1, tapered: !!(t0 || t1), endW: [W[0], W[m - 1]], endLA: [LA[0], LA[m - 1]], vi }
 }
 
 export function paintRoads(b, roads, bridgeB = null) {
@@ -387,7 +440,7 @@ export function paintRoads(b, roads, bridgeB = null) {
     }
     // paint
     for (const r of ways) {
-      if (r.tunnel || rankOf(r.hw) === 0) continue
+      if (r.tunnel || !painted(r)) continue
       const cl = cumLen(r.line), len = cl.at(-1)
       if (len < 3) continue
       // no paint inside junctions
@@ -411,7 +464,7 @@ export function paintRoads(b, roads, bridgeB = null) {
       drawBridgeStructure(bridgeB, r, r.prof.hy)
       strip(bridgeB, r.prof.pts, r.prof.W, roadKind(r.hw), shoulder(r) ? 0.85 : 0.5, 0, r.prof.hy, 0.04)
       if (shoulder(r)) strip(bridgeB, r.prof.pts, r.prof.LA, roadKind(r.hw), 0.5, 0, r.prof.hy, 0.07)
-      if (rankOf(r.hw) === 0) continue
+      if (!painted(r)) continue
       const len = r.prof.cl.at(-1)
       if (len < 3) continue
       paintWay(bridgeB, r, [[0, len]], true, shoulder(r) ? 0.12 : 0.09)
