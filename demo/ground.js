@@ -230,7 +230,7 @@ export function createGround(features) {
           if (!blocked && cos > bestOk) { bestOk = cos; ce = c; cSgn = s2 }
         }
         if (ce < 0 || (anyBlocked && bestAny > 0.87 && bestAny > bestOk)) { // hold short / dead end / runway end
-          const margin = etype[e] === 1 ? 30 : bestAny === -2 ? L * 0.4 : L * 0.5 + 12
+          const margin = etype[e] === 1 ? 30 : bestAny === -2 ? L * 0.4 : L * 0.5 + 2
           g.stopD = Math.max(0, cum - margin)
           break
         }

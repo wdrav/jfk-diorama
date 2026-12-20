@@ -1126,7 +1126,8 @@ async function select(p) {
   const a = p.a, geo = GEO, liv = p.m.userData.livery, info = $('#info')
   selected = { p }
   minimap.hide()
-  const head = `<b>${a.cs || a.reg || a.hex}</b>${a.reg && a.cs ? ' · ' + a.reg : ''}<br>${a.desc || a.type || 'Unknown type'}`
+  const guessType = liv?.approx?.match(/,\s*([A-Z0-9]{3,4})$/)?.[1]
+  const head = `<b>${a.cs || a.reg || a.hex}</b>${a.reg && a.cs ? ' · ' + a.reg : ''}<br>${a.desc || a.type || (guessType ? `${guessType} (approx)` : 'Unknown type')}`
   const tail = (liv ? `<div class="muted">Livery: ${liv.approx && liv.airline ? liv.airline : liv.name}${liv.special ? ' (special)' : ''}${liv.approx ? ` (approximate: ${liv.approx})` : ''} · Open Liveries</div>` : '') +
     '<div class="muted" id="fx"></div>' +
     (a.remembered ? '<div class="small muted">Its transponder went quiet at the gate, so it\'s shown where it was last heard.</div>' : '') +

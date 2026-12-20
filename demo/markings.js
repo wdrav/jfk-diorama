@@ -482,6 +482,7 @@ const DIGITS = { 0: 'abcdef', 1: '', 2: 'abged', 3: 'abgcd', 4: 'fgbc', 5: 'afgc
 const GLYPH = {
   ...Object.fromEntries(Object.entries(DIGITS).map(([k, v]) => [k, v.split('').map((s) => SEG[s])])),
   1: [[GW / 2 - GT / 2, 0, GW / 2 + GT / 2, GH], [GW / 2 - GT / 2 - 2.4, GH - 2.4, GW / 2 - GT / 2, GH]],
+  4: [[GW - 3.2, 0, GW - 1.2, GH], [0, 5.5, GW, 5.5 + GT], 'diag4'],
   L: [[0, 0, GT, GH], SEG.d],
   C: [SEG.a, SEG.f, SEG.e, SEG.d],
   R: [[0, 0, GT, GH], SEG.a, SEG.g, SEG.b, 'leg'],
@@ -503,6 +504,7 @@ function drawEnd(b, pt, W, len, des) {
   const glyph = (ch, s0, t0) => {
     for (const sg of GLYPH[ch]) {
       if (sg === 'leg') { const x = (u) => t0 - GW / 2 + u; b.quad(pt(s0 + GH / 2, x(3)), pt(s0 + GH / 2, x(5.4)), pt(s0, x(GW)), pt(s0, x(GW - 2.4)), WHITE, 0.5); continue }
+      if (sg === 'diag4') { const x = (u) => t0 - GW / 2 + u; b.quad(pt(s0 + GH, x(GW - 3.2)), pt(s0 + GH, x(GW - 1.2)), pt(s0 + 5.5 + GT, x(GT)), pt(s0 + 5.5 + GT, x(0)), WHITE, 0.5); continue }
       rect(s0 + sg[1], s0 + sg[3], t0 - GW / 2 + sg[0], t0 - GW / 2 + sg[2])
     }
   }

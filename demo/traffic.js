@@ -501,7 +501,7 @@ export function createTraffic(world, features, apFeatures, opts = {}) {
         if (!alive[i]) continue
         const f = fade[i]; if (f <= 0.01) continue
         const t = typ[i], adv = V[i] * simAcc, x = PX[i] + HX[i] * adv, hy = HY[i], y = PY[i] + hy * adv, z = PZ[i] + HZ[i] * adv, len = TL[t]
-        if (inBldg(x, y, z)) continue
+        if (inBldg(x, y, z) || (y <= 0.1 && pave(x, z) < 0)) continue
         const cw = M[3] * x + M[7] * y + M[11] * z + M[15]
         if (cw <= 0.5) continue
         const pad = cw * 0.1 + len * 3 * Math.abs(M[0]) // generous: cars just off-screen stay in
