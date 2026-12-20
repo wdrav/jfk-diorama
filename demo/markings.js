@@ -18,7 +18,7 @@ function cumLen(pts) {
   for (let i = 1; i < pts.length; i++) c.push(c[i - 1] + hyp(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]))
   return c
 }
-// The line pushed sideways by o (o > 0: right of travel), mitred at the bends (clamped, so sharp bends don't spike).
+// The line pushed sideways by o (a number, or one per vertex; o > 0: right of travel), mitred at the bends (clamped, so sharp bends don't spike).
 export function offsetLine(pts, o) {
   const n = pts.length, out = []
   const nrm = (a, b) => { const dx = b[0] - a[0], dz = b[1] - a[1], l = hyp(dx, dz) || 1; return [-dz / l, dx / l] }
@@ -26,14 +26,16 @@ export function offsetLine(pts, o) {
     const n1 = i > 0 ? nrm(pts[i - 1], pts[i]) : nrm(pts[0], pts[1]), n2 = i < n - 1 ? nrm(pts[i], pts[i + 1]) : n1
     let mx = n1[0] + n2[0], mz = n1[1] + n2[1]; const ml = hyp(mx, mz) || 1; mx /= ml; mz /= ml
     const k = Math.min(2.5, 1 / Math.max(0.2, mx * n1[0] + mz * n1[1]))
-    out.push([pts[i][0] + mx * o * k, pts[i][1] + mz * o * k])
+    const oi = typeof o === 'number' ? o : o[i]
+    out.push([pts[i][0] + mx * oi * k, pts[i][1] + mz * oi * k])
   }
   return out
 }
 // A strip of width w along pts (mitred bends, squared ends), with optional per-vertex height array hy and offset dy.
-function strip(b, pts, w, kind, shade, pw = w, hy = null, dy = 0) {
+// w may be an array (one width per vertex) for tapering strips.
+function strip(b, pts, w, kind, shade, pw = typeof w === 'number' ? w : 0, hy = null, dy = 0) {
   if (pts.length < 2) return
-  const l = offsetLine(pts, -w / 2), r = offsetLine(pts, w / 2), old = b.pwv
+  const l = offsetLine(pts, sc(w, -0.5)), r = offsetLine(pts, sc(w, 0.5)), old = b.pwv
   b.pwv = pw
   for (let i = 0; i < pts.length - 1; i++) {
     const y0 = (hy ? hy[i] : 0) + dy, y1 = (hy ? hy[i + 1] : 0) + dy
@@ -41,6 +43,7 @@ function strip(b, pts, w, kind, shade, pw = w, hy = null, dy = 0) {
   }
   b.pwv = old
 }
+const sc = (o, k) => (typeof o === 'number' ? o * k : o.map((v) => v * k))
 const P = (q) => [q[0], 0, q[1]]
 function disc(b, c, r, kind, shade, n = 12, y = 0) {
   const old = b.pwv; b.pwv = 0
@@ -158,10 +161,12 @@ export function computeRoadHeights(roads) {
 
 // 3D structure for an elevated bridge deck (slab + parapets + piers) or a ramped ground approach (solid embankment).
 function drawBridgeStructure(b, r, hy) {
-  const pts = r.line, n = pts.length, w = r.w, l = offsetLine(pts, -w / 2), rr = offsetLine(pts, w / 2)
+  const pts = r.prof.pts, n = pts.length, w = r.w, W = r.prof.W
+  const addTo = (o, a) => (typeof o === 'number' ? o + a : o.map((v) => v + a))
+  const l = offsetLine(pts, sc(W, -0.5)), rr = offsetLine(pts, sc(W, 0.5))
   const old = b.pwv; b.pwv = 0
   const CONC = 12, RAIL_H = 0.85, RAIL_W = 0.45, DECK_T = 1.15
-  const pl = offsetLine(pts, -w / 2 - RAIL_W * 0.5), pr = offsetLine(pts, w / 2 + RAIL_W * 0.5)
+  const pl = offsetLine(pts, addTo(sc(W, -0.5), -RAIL_W * 0.5)), pr = offsetLine(pts, addTo(sc(W, 0.5), RAIL_W * 0.5))
   for (let i = 0; i < n - 1; i++) {
     const y0 = hy[i], y1 = hy[i + 1]
     if (y0 < 0.05 && y1 < 0.05) continue
@@ -220,6 +225,94 @@ export function laneOffsets(r) {
   return { lw, dirs: [1, -1], offs: nn % 2 === 0 ? Array.from({ length: nn / 2 }, (_, k) => (k + 0.5) * lw) : Array.from({ length: (nn - 1) / 2 }, (_, k) => lw + k * lw) }
 }
 
+// ---- width / lane transitions
+// Layout of the painted lines for n lanes of width lw: [{ key, off, w, kind, dash }]. Keys name the same line across lane
+// counts, so a taper can slide each line from its own position to the one it has in the target layout.
+function lineSet(r, n, lw) {
+  const R = n * lw, out = [], L = (key, off, w, kind, dash = 0) => out.push({ key, off, w, kind, dash })
+  const major = rankOf(r.hw) >= 2
+  if (r.oneway) {
+    L('eR', R / 2, 0.3, WHITE); L('eL', -R / 2, 0.3, YELLOW)
+    for (let i = 1; i < n; i++) L('d' + i, -R / 2 + i * lw, 0.3, WHITE, 3)
+  } else {
+    const nn = Math.max(2, n)
+    if (major) { L('eR', R / 2, 0.3, WHITE); L('eL', -R / 2, 0.3, WHITE) }
+    if (rankOf(r.hw) === 1) L('c', 0, 0.25, YELLOW)
+    else if (nn % 2 === 0) { L('cR', 0.22, 0.22, YELLOW); L('cL', -0.22, 0.22, YELLOW); for (let j = 1; j < nn / 2; j++) { L('dR' + j, j * lw, 0.3, WHITE, 3); L('dL' + j, -j * lw, 0.3, WHITE, 3) } }
+    else { L('cR', lw / 2, 0.25, YELLOW); L('cL', -lw / 2, 0.25, YELLOW); for (let j = 1; j < (nn - 1) / 2; j++) { L('dR' + j, lw / 2 + j * lw, 0.3, WHITE, 3); L('dL' + j, -lw / 2 - j * lw, 0.3, WHITE, 3) } }
+  }
+  return out
+}
+const cutRanges = (rs, cs) => { let o = rs; for (const [a, c] of cs) o = o.flatMap(([x, y]) => (y <= a || x >= c ? [[x, y]] : [[x, Math.min(y, a)], [Math.max(x, c), y]].filter(([p, q]) => q - p > 0.8))); return o }
+const lanesFor = (n, w) => ({ n, lw: Math.min(LANE_W, (w - 0.6) / n) })
+const laneAreaFor = (r, n, w) => { const lw = lanesFor(n, w).lw; return isMw(r.hw) || w - n * lw > 2.5 ? n * lw : w }
+
+// Which road ends taper (r.tp[end] = { w, n, T, shift }), decided from the node graph:
+//  - a plain two-way continuation whose width / lane count changes: the wider way narrows to the narrower one;
+//  - two oneways meeting one two-way road (a dual carriageway merging): each half narrows to half the two-way width, its
+//    centreline slides sideways so the pair tiles the two-way road exactly, and its lanes drop to half the lane count.
+function planTapers(roads, nodes) {
+  for (const r of roads) { r.tp = [null, null]; r.len = r.line.length > 1 ? cumLen(r.line).at(-1) : 0 }
+  const endOf = (r, id) => (r.nodes[0] === id ? 0 : r.nodes.at(-1) === id ? 1 : -1)
+  const ok = (r) => !r.tunnel && r.len >= 10 && r.nodes[0] !== r.nodes.at(-1)
+  const away = (r, e) => { const p = r.line, k = p.length, a = e ? p[k - 1] : p[0], c = e ? p[k - 2] : p[1], l = hyp(c[0] - a[0], c[1] - a[1]) || 1; return [(c[0] - a[0]) / l, (c[1] - a[1]) / l] }
+  const nl = (r) => Math.max(1, r.nl || 2)
+  const setTp = (r, id, w, n, shift = null) => {
+    const e = endOf(r, id), T = Math.min(Math.max(20, Math.min(40, Math.abs(r.w - w) * 3)), r.len * 0.5)
+    r.tp[e] = { w, n, T, shift }
+  }
+  for (const [id, nd] of nodes) {
+    const ws = nd.ways
+    if (nd.inc === 2 && ws.length === 2) {
+      const [a, b] = ws
+      if (!ok(a) || !ok(b) || levelOf(a) !== levelOf(b) || !a.oneway !== !b.oneway) continue
+      const dw = a.w - b.w
+      if (Math.abs(dw) < 0.4 && nl(a) === nl(b)) continue
+      const wide = dw > 0.4 ? a : dw < -0.4 ? b : nl(a) > nl(b) ? a : b, nar = wide === a ? b : a
+      setTp(wide, id, Math.abs(dw) < 0.4 ? wide.w : nar.w, Math.min(nl(wide), nl(nar)))
+    } else if (nd.inc === 3 && ws.length === 3) {
+      const A = ws.find((r) => !r.oneway), os = ws.filter((r) => r.oneway)
+      if (!A || os.length !== 2 || A.w < 6 || !ws.every((r) => ok(r) && levelOf(r) === levelOf(A))) continue
+      const dA = away(A, endOf(A, id)), nr = [dA[1], -dA[0]]   // normal of the axis through the node
+      const sd = os.map((o) => Math.sign(away(o, endOf(o, id))[0] * nr[0] + away(o, endOf(o, id))[1] * nr[1]))
+      if (sd[0] * sd[1] >= 0) continue
+      nd.merge = true
+      os.forEach((o, k) => setTp(o, id, A.w / 2, Math.max(1, Math.round(nl(A) / 2)), [nr[0] * sd[k] * A.w / 4, nr[1] * sd[k] * A.w / 4]))
+    }
+  }
+}
+
+// The drawn shape of a road: its centreline (refined inside tapers, same arclengths), per-vertex width W and lane-area width
+// LA, per-vertex blend weights e0/e1 (0 away from the taper, 1 at the way's end) and the end values.
+function buildProfile(r, laneHalfOf) {
+  const [t0, t1] = r.tp, pts = r.line, hy = r.hy, la0 = laneHalfOf(r) * 2
+  if (!t0 && !t1) return { pts, hy, cl: cumLen(pts), W: r.w, LA: la0, tapered: false, endW: [r.w, r.w], endLA: [la0, la0] }
+  const cl0 = cumLen(pts), len = cl0.at(-1), S = [...cl0]
+  for (const [t, from] of [[t0, 0], [t1, len]]) if (t) for (let k = 1; k <= 8; k++) S.push(from === 0 ? t.T * k / 8 : len - t.T * k / 8)
+  S.sort((p, q) => p - q)
+  const ss = S.filter((s, i) => i === 0 || s - S[i - 1] > 0.05)
+  const P = [], H = [], cl = []
+  let j = 0
+  for (const s of ss) {
+    while (j < pts.length - 2 && s > cl0[j + 1]) j++
+    const d = cl0[j + 1] - cl0[j] || 1, t = Math.min(1, Math.max(0, (s - cl0[j]) / d))
+    P.push([pts[j][0] + (pts[j + 1][0] - pts[j][0]) * t, pts[j][1] + (pts[j + 1][1] - pts[j][1]) * t])
+    H.push(hy ? hy[j] + (hy[j + 1] - hy[j]) * t : 0); cl.push(s)
+  }
+  const m = P.length, W = new Array(m), LA = new Array(m), e0 = new Array(m), e1 = new Array(m)
+  const w0 = t0 ? t0.w : r.w, w1 = t1 ? t1.w : r.w
+  const lt0 = t0 ? Math.min(laneAreaFor(r, t0.n, t0.w), t0.w) : la0, lt1 = t1 ? Math.min(laneAreaFor(r, t1.n, t1.w), t1.w) : la0
+  for (let i = 0; i < m; i++) {
+    const s = cl[i]
+    e0[i] = t0 && s < t0.T ? smooth01(1 - s / t0.T) : 0
+    e1[i] = t1 && len - s < t1.T ? smooth01(1 - (len - s) / t1.T) : 0
+    W[i] = r.w + (w0 - r.w) * e0[i] + (w1 - r.w) * e1[i]
+    LA[i] = Math.min(W[i], la0 + (lt0 - la0) * e0[i] + (lt1 - la0) * e1[i])
+    for (const [t, e] of [[t0, e0[i]], [t1, e1[i]]]) if (t && t.shift && e) { P[i][0] += t.shift[0] * e; P[i][1] += t.shift[1] * e }
+  }
+  return { pts: P, hy: hy ? H : null, cl, W, LA, e0, e1, tapered: true, endW: [W[0], W[m - 1]], endLA: [LA[0], LA[m - 1]] }
+}
+
 export function paintRoads(b, roads, bridgeB = null) {
   computeRoadHeights(roads)
   const isElev = (r) => { if (!r.hy) return false; for (let i = 0; i < r.hy.length; i++) if (r.hy[i] > 0.05) return true; return false }
@@ -229,7 +322,7 @@ export function paintRoads(b, roads, bridgeB = null) {
   const nodes = new Map()
   for (const r of roads) {
     r.nodes.forEach((id, i) => {
-      let n = nodes.get(id); if (!n) nodes.set(id, n = { inc: 0, ways: [], pos: r.line[i], i: [] })
+      let n = nodes.get(id); if (!n) nodes.set(id, n = { id, inc: 0, ways: [], pos: r.line[i], i: [] })
       n.inc += i === 0 || i === r.nodes.length - 1 ? 1 : 2
       if (!n.ways.includes(r)) n.ways.push(r)
     })
@@ -237,6 +330,33 @@ export function paintRoads(b, roads, bridgeB = null) {
   const lanesOf = (r) => { const n = Math.max(1, r.nl || 2); return { n, lw: Math.min(LANE_W, (r.w - 0.6) / n) } }
   const laneHalf = (r) => (isMw(r.hw) || r.w - lanesOf(r).n * lanesOf(r).lw > 2.5 ? lanesOf(r).n * lanesOf(r).lw / 2 : r.w / 2)
   const shoulder = (r) => laneHalf(r) * 2 < r.w - 1
+  planTapers(roads, nodes)
+  for (const r of roads) r.prof = buildProfile(r, laneHalf)
+  const endOf = (r, id) => (r.nodes[0] === id ? 0 : r.nodes.at(-1) === id ? 1 : -1)
+  const wAt = (r, id) => { const e = endOf(r, id); return e < 0 ? r.w : r.prof.endW[e] }
+  const laAt = (r, id) => { const e = endOf(r, id); return e < 0 ? laneHalf(r) * 2 : r.prof.endLA[e] }
+  // paint one road's lane lines (sliding / dropping them inside tapers) onto builder B
+  const paintWay = (B, r, ranges, elev, dy) => {
+    const p = r.prof, { n, lw } = lanesOf(r), len = p.cl.at(-1)
+    const tg = r.tp.map((t) => t && lineSet(r, t.n, lanesFor(t.n, t.w).lw))
+    for (const L of lineSet(r, n, lw)) {
+      let off = L.off, rg = ranges
+      if (p.tapered) {
+        off = p.pts.map(() => L.off)
+        const cuts = []
+        r.tp.forEach((t, k) => {
+          if (!t) return
+          const f = tg[k].find((x) => x.key === L.key), e = k ? p.e1 : p.e0
+          let to = L.off
+          if (f) to = f.off
+          else if (/^d/.test(L.key)) { to = (L.key[1] === 'L' ? -1 : 1) * t.n * lanesFor(t.n, t.w).lw / 2; cuts.push(k ? [len - t.T * 0.15, len + 1] : [-1, t.T * 0.15]) }
+          for (let i = 0; i < off.length; i++) off[i] += (to - L.off) * e[i]
+        })
+        if (cuts.length) rg = cutRanges(ranges, cuts)
+      }
+      paint(B, offsetLine(p.pts, off), p.cl, rg, L.w, L.kind, L.dash, 12, elev ? p.hy : null, dy)
+    }
+  }
   const byLevel = new Map()
   for (const r of flatRoads) { const l = levelOf(r); (byLevel.get(l) || byLevel.set(l, []).get(l)).push(r) }
   for (const lvl of [...byLevel.keys()].sort((p, q) => p - q)) {
@@ -255,70 +375,46 @@ export function paintRoads(b, roads, bridgeB = null) {
       }
       joins.push(n)
     }
-    for (const r of ways) strip(b, r.line, r.w, roadKind(r.hw), shoulder(r) ? 0.85 : 0.5, 0)
+    for (const r of ways) strip(b, r.prof.pts, r.prof.W, roadKind(r.hw), shoulder(r) ? 0.85 : 0.5, 0)
     for (const n of joins) {
-      const top = n.ways.reduce((m, r) => (rankOf(r.hw) > rankOf(m.hw) ? r : m)), wmax = Math.max(...n.ways.map((r) => r.w))
+      const top = n.ways.reduce((m, r) => (rankOf(r.hw) > rankOf(m.hw) ? r : m)), wmax = Math.max(...n.ways.map((r) => wAt(r, n.id)))
       disc(b, n.pos, wmax / 2, roadKind(top.hw), n.ways.some(shoulder) ? 0.85 : 0.5, wmax > 12 ? 14 : 8)
     }
-    for (const r of ways) if (shoulder(r)) strip(b, r.line, laneHalf(r) * 2, roadKind(r.hw), 0.5, 0)
+    for (const r of ways) if (shoulder(r)) strip(b, r.prof.pts, r.prof.LA, roadKind(r.hw), 0.5, 0)
     for (const n of joins) if (n.ways.some(shoulder)) {
       const top = n.ways.reduce((m, r) => (rankOf(r.hw) > rankOf(m.hw) ? r : m))
-      disc(b, n.pos, Math.max(...n.ways.map(laneHalf)), roadKind(top.hw), 0.5, 14)
+      disc(b, n.pos, Math.max(...n.ways.map((r) => laAt(r, n.id))) / 2, roadKind(top.hw), 0.5, 14)
     }
     // paint
     for (const r of ways) {
       if (r.tunnel || rankOf(r.hw) === 0) continue
-      const pts = r.line, cl = cumLen(pts), len = cl.at(-1)
+      const cl = cumLen(r.line), len = cl.at(-1)
       if (len < 3) continue
       // no paint inside junctions
       const gaps = []
       r.nodes.forEach((id, i) => {
         const n = nodes.get(id)
-        if (n.inc < 3) return
+        if (n.inc < 3 || n.merge) return
         const others = n.ways.filter((q) => q !== r)
         let T = Math.max(...n.ways.map(laneHalf)) + 2.5
         if (isMw(r.hw) && !isLink(r.hw) && others.every((q) => isMw(q.hw))) T = 0     // ramps merging into a motorway: it keeps its lines
         else if (isLink(r.hw) && others.some((q) => isMw(q.hw) && !isLink(q.hw))) T = 4
         if (T > 0) gaps.push([cl[i] - T, cl[i] + T])
       })
-      const ranges = visible(len, gaps), { n, lw } = lanesOf(r), R = n * lw
-      const line = (off, w, kind, dash = 0) => paint(b, offsetLine(pts, off), cl, ranges, w, kind, dash)
-      const major = rankOf(r.hw) >= 2
-      if (r.oneway) {
-        line(R / 2, 0.3, WHITE); line(-R / 2, 0.3, YELLOW)
-        for (let i = 1; i < n; i++) line(-R / 2 + i * lw, 0.3, WHITE, 3)
-      } else {
-        const nn = Math.max(2, n)
-        if (major) { line(R / 2, 0.3, WHITE); line(-R / 2, 0.3, WHITE) }
-        if (rankOf(r.hw) === 1) line(0, 0.25, YELLOW)
-        else if (nn % 2 === 0) { line(0.22, 0.22, YELLOW); line(-0.22, 0.22, YELLOW); for (let j = 1; j < nn / 2; j++) { line(j * lw, 0.3, WHITE, 3); line(-j * lw, 0.3, WHITE, 3) } }
-        else { line(lw / 2, 0.25, YELLOW); line(-lw / 2, 0.25, YELLOW); for (let j = 1; j < (nn - 1) / 2; j++) { line(lw / 2 + j * lw, 0.3, WHITE, 3); line(-lw / 2 - j * lw, 0.3, WHITE, 3) } }
-      }
+      paintWay(b, r, visible(len, gaps), false, 0)
     }
     b.pwv = 0
   }
   // 3D elevated bridges and their smooth ramped approaches
   if (bridgeB && elevRoads.length) {
     for (const r of elevRoads.sort((p, q) => levelOf(p) - levelOf(q))) {
-      drawBridgeStructure(bridgeB, r, r.hy)
-      strip(bridgeB, r.line, r.w, roadKind(r.hw), shoulder(r) ? 0.85 : 0.5, 0, r.hy, 0.04)
-      if (shoulder(r)) strip(bridgeB, r.line, laneHalf(r) * 2, roadKind(r.hw), 0.5, 0, r.hy, 0.07)
+      drawBridgeStructure(bridgeB, r, r.prof.hy)
+      strip(bridgeB, r.prof.pts, r.prof.W, roadKind(r.hw), shoulder(r) ? 0.85 : 0.5, 0, r.prof.hy, 0.04)
+      if (shoulder(r)) strip(bridgeB, r.prof.pts, r.prof.LA, roadKind(r.hw), 0.5, 0, r.prof.hy, 0.07)
       if (rankOf(r.hw) === 0) continue
-      const pts = r.line, cl = cumLen(pts), len = cl.at(-1)
+      const len = r.prof.cl.at(-1)
       if (len < 3) continue
-      const ranges = [[0, len]], { n, lw } = lanesOf(r), R = n * lw, dy = shoulder(r) ? 0.12 : 0.09
-      const line = (off, w, kind, dash = 0) => paint(bridgeB, offsetLine(pts, off), cl, ranges, w, kind, dash, 12, r.hy, dy)
-      const major = rankOf(r.hw) >= 2
-      if (r.oneway) {
-        line(R / 2, 0.3, WHITE); line(-R / 2, 0.3, YELLOW)
-        for (let i = 1; i < n; i++) line(-R / 2 + i * lw, 0.3, WHITE, 3)
-      } else {
-        const nn = Math.max(2, n)
-        if (major) { line(R / 2, 0.3, WHITE); line(-R / 2, 0.3, WHITE) }
-        if (rankOf(r.hw) === 1) line(0, 0.25, YELLOW)
-        else if (nn % 2 === 0) { line(0.22, 0.22, YELLOW); line(-0.22, 0.22, YELLOW); for (let j = 1; j < nn / 2; j++) { line(j * lw, 0.3, WHITE, 3); line(-j * lw, 0.3, WHITE, 3) } }
-        else { line(lw / 2, 0.25, YELLOW); line(-lw / 2, 0.25, YELLOW); for (let j = 1; j < (nn - 1) / 2; j++) { line(lw / 2 + j * lw, 0.3, WHITE, 3); line(-lw / 2 - j * lw, 0.3, WHITE, 3) } }
-      }
+      paintWay(bridgeB, r, [[0, len]], true, shoulder(r) ? 0.12 : 0.09)
     }
     bridgeB.pwv = 0
   }
