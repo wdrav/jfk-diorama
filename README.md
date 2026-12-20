@@ -22,7 +22,7 @@ work is no longer part of the page.
 ## Features
 
 - **Live aircraft.** The server merges [adsb.fi](https://adsb.fi) and [adsb.lol](https://adsb.lol) by ICAO hex,
-  and the fresher position wins. The page polls every 5 s and dead-reckons between reports. A new report fades in
+  and the fresher position wins. The page polls every 3 s and dead-reckons between reports. A new report fades in
   over about 1 s instead of making the plane jump, and headings turn smoothly. Without a live endpoint the page
   plays a saved snapshot.
 - **Real liveries.** Aircraft with a measured shape (by ICAO type) are painted with the airline's scheme from
@@ -167,14 +167,14 @@ The site runs on Cloudflare Workers: the page is served as static assets, and `w
 
 - **Static assets:** `scripts/build_site.sh` builds `dist/` from `demo/`, replacing the `demo/ol` symlink with only
   the parts of Open Liveries the page loads (about 630 files, 18 MB), plus `_headers` for caching.
-- **One Durable Object (`Feed`)** handles all API calls, so every visitor shares one feed poll (cached 4 s, inside
+- **One Durable Object (`Feed`)** handles all API calls, so every visitor shares one feed poll (cached 2 s, inside
   adsb.fi's 1 request/second limit), one parked-plane memory and one set of tracks. Both are saved to its storage.
 - **Tracks:** while anyone has visited in the last 15 minutes, an alarm samples the feeds every 5 s, so paths keep
   growing between page loads. With no visitors it stops polling.
 - **The relay (required today):** the ADS-B feeds refuse Cloudflare's network. adsb.fi and adsb.one return 403
   (bot protection), adsb.lol returns 429 on Cloudflare's shared IPs, and airplanes.live needs an API key. So
   `scripts/serve.py` runs on an always-on machine with a home connection and POSTs each merge to `/api/ingest`
-  every ~5 s, authenticated with the `INGEST_KEY` Worker secret. When pushes stop for 20 s, the Worker falls back to
+  every ~3 s, authenticated with the `INGEST_KEY` Worker secret. When pushes stop for 20 s, the Worker falls back to
   polling the feeds itself (which works if you add a feed API key).
 
 ```bash
@@ -194,7 +194,7 @@ from Azure and Hetzner); only Cloudflare's network is refused. `relay/Dockerfile
 alternatives.
 
 adsb.lol without a key allows 500 requests a day per IP, so the relay asks it every 3 minutes; adsb.fi carries the
-live data (one request every 4 s).
+live data (one request every 2 s).
 
 ```bash
 scripts/build_site.sh                 # build dist/ and worker/stands.json
@@ -206,8 +206,8 @@ npx wrangler deploy                   # publish to https://jfk-diorama.<your-sub
 For your own domain: add it to your Cloudflare account (or buy it through Cloudflare Registrar), then uncomment the
 `routes` line in `wrangler.jsonc` with your domain and run `npx wrangler deploy` again.
 
-**Costs:** each open tab polls `/api/live` every 5 s, about 720 requests an hour. The Workers free plan allows
-100,000 requests a day (roughly 130 viewer-hours); the $5/month paid plan allows 10 million a month.
+**Costs:** each open tab polls `/api/live` every 3 s, about 1,200 requests an hour, and the relay adds ~29k pushes a day. The Workers free plan allows
+100,000 requests a day (roughly 60 viewer-hours); the $5/month paid plan allows 10 million a month.
 `serve.py` stays the local development server; keep the two in step.
 
 ## Roadmap

@@ -3,13 +3,13 @@
 // feed polling, parked-plane memory and tracks. A port of scripts/serve.py - keep the two in step.
 //
 //   GET /api/live   -> adsb.fi + adsb.lol around JFK, merged by ICAO hex (the fresher position wins), plus remembered
-//                      parked planes. Cached 4 s, so any number of visitors stays inside adsb.fi's 1 request/s limit.
+//                      parked planes. Cached 2 s, so any number of visitors stays inside adsb.fi's 1 request/s limit.
 //   GET /api/tracks -> {hex: [[t, x, z, alt_ft, ground], ...]}: each plane's path since we started tracking it.
 //
 //   POST /api/ingest -> a relay pushes merged aircraft here (Authorization: Bearer INGEST_KEY, a Worker secret).
 //                      The ADS-B feeds refuse Cloudflare's network (adsb.fi and adsb.one: 403 bot protection;
 //                      adsb.lol: 429 on Cloudflare's shared IPs; airplanes.live: API key), so scripts/serve.py runs on
-//                      a home connection with RELAY_URL/RELAY_KEY set and pushes every ~5 s. While pushes are fresh
+//                      a home connection with RELAY_URL/RELAY_KEY set and pushes every ~3 s. While pushes are fresh
 //                      the Worker doesn't call the feeds itself; without them it falls back to polling them directly.
 //
 // While anyone has visited in the last 15 min, an alarm samples the feeds every 5 s so tracks keep growing between
@@ -22,7 +22,7 @@ const FEEDS = {
   'adsb.fi': `https://opendata.adsb.fi/api/v3/lat/${JFK[0]}/lon/${JFK[1]}/dist/${RADIUS_NM}`,
   'adsb.lol': `https://api.adsb.lol/v2/lat/${JFK[0]}/lon/${JFK[1]}/dist/${RADIUS_NM}`,
 }
-const EVERY = { 'adsb.fi': 4, 'adsb.lol': 10 } // seconds between requests to each feed (adsb.lol answers 429 if pushed)
+const EVERY = { 'adsb.fi': 2, 'adsb.lol': 10 } // seconds between requests to each feed (adsb.lol answers 429 if pushed)
 const BACKOFF = 30, KEEP = 60, GROUND_KM = 5    // after an error wait 30 s; reuse a feed's last good reply up to 60 s
 const TRACK_CAP = 2400, TRACK_FORGET = 15 * 60, TRACK_BEAT = 60
 const REMEMBER_H = 3, STAND_M = 45, SAME_STAND_M = 30
@@ -99,7 +99,7 @@ export class Feed extends DurableObject {
   }
 
   live() { // one fetch at a time; everyone waiting shares its result
-    if (this.cache.body && Date.now() / 1000 - this.cache.t < 4) return this.cache.body
+    if (this.cache.body && Date.now() / 1000 - this.cache.t < 2) return this.cache.body
     return (this.inflight ||= this._live().finally(() => { this.inflight = null }))
   }
 

@@ -3,7 +3,7 @@
 
   GET /api/live  ->  adsb.fi + adsb.lol around JFK, merged by ICAO hex (the fresher position wins), in the same
                      format as data/jfk_planes.json. Neither feed sends CORS headers, so the page can't ask them
-                     directly; on the website this job moves to a Cloudflare Worker. Cached for 4 s, so any number of
+                     directly; on the website this job moves to a Cloudflare Worker. Cached for 2 s, so any number of
                      tabs stays inside adsb.fi's 1 request/second limit.
 
   GET /api/tracks -> {hex: [[t, x, z, alt_ft, ground], ...]}: the path of every plane heard in the last 15 minutes
@@ -34,10 +34,10 @@ FEEDS = {
     "adsb.fi": "https://opendata.adsb.fi/api/v3/lat/{lat}/lon/{lon}/dist/{nm}",
     "adsb.lol": "https://api.adsb.lol/v2/lat/{lat}/lon/{lon}/dist/{nm}",
 }
-EVERY = {"adsb.fi": 4, "adsb.lol": 180}  # seconds between requests to each feed (adsb.lol now allows 500 a day per IP without a key)
+EVERY = {"adsb.fi": 2, "adsb.lol": 180}  # seconds between requests to each feed (adsb.lol now allows 500 a day per IP without a key)
 BACKOFF, KEEP = 30, 60                    # after an error, wait 30 s; reuse a feed's last good reply for up to 60 s
 GROUND_KM = 5                             # ground traffic beyond this is another airport
-TRACK_CAP, TRACK_FORGET, TRACK_BEAT = 2400, 15 * 60, 60  # points kept per plane (~3 h at 5 s), forget a plane this long after it was last heard, heartbeat for a parked one (s)
+TRACK_CAP, TRACK_FORGET, TRACK_BEAT = 4000, 15 * 60, 60  # points kept per plane (~3 h at 5 s), forget a plane this long after it was last heard, heartbeat for a parked one (s)
 REMEMBER_H, STAND_M, SAME_STAND_M = 3, 45, 30
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 MEMORY_FILE = os.path.join(ROOT, "cache", "parked.json")
@@ -117,12 +117,12 @@ def tracks_body():
 
 
 def sampler():
-    while True:  # keeps tracks growing with no page open; live() is cached 4 s so this costs at most one fetch per feed interval
+    while True:  # keeps tracks growing with no page open; live() is cached 2 s so this costs at most one fetch per feed interval
         try:
             live()
         except Exception as e:
             print(f"  sampler: {e}", file=sys.stderr)
-        time.sleep(5)
+        time.sleep(3)
 
 
 cache = {"t": 0, "body": None}
@@ -148,7 +148,7 @@ def feed(name):
 
 def live():
     with lock:
-        if cache["body"] and time.time() - cache["t"] < 4:
+        if cache["body"] and time.time() - cache["t"] < 2:
             return cache["body"]
         with ThreadPoolExecutor(2) as ex:
             results = list(ex.map(feed, FEEDS))
