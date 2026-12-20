@@ -665,8 +665,10 @@ function buildAirport(ap, withGround = true, extra = null, land = null) {
 const labelsEl = $('#labels')
 // Parked aircraft: ADS-B heading is stale on the ground, so put them on the nearest OSM stand
 // lead-in line (within 45 m), nose at the end nearest a terminal.
-function standSnapper(ap) {
-  const tv = ap.features.filter((f) => f.k === 'terminal').flatMap((f) => f.p)
+// Terminal 4 only exists as an OSM relation (jfk_extra.json), so its outline has to count too: without it every T4 stand
+// found no terminal within hundreds of metres and the nose end was picked at random (planes parked backwards).
+function standSnapper(ap, extra = null) {
+  const tv = [...ap.features.filter((f) => f.k === 'terminal').flatMap((f) => f.p), ...(extra?.features || []).filter((f) => f.k === 'terminal' && f.ring).flatMap((f) => f.ring)]
   const nearT = ([x, z]) => tv.reduce((m, [a, b]) => Math.min(m, Math.hypot(a - x, b - z)), Infinity)
   const segs = ap.features.filter((f) => f.k === 'parking_position' && f.p.length > 1).map((f) => {
     const p0 = f.p[0], p1 = f.p[f.p.length - 1]
@@ -868,7 +870,7 @@ const jfkWorld = buildAirport(jAp, true, jExtra, jLand)
 jfkWorld.userData.heightAt = () => 0
 let style = STYLES[params.get('style')] ? params.get('style') : 'sunrise'
 let liveriesLib = null, selected = null, down = null
-const fleet = createFleet(jfkWorld, standSnapper(jAp), createGround(jAp.features))
+const fleet = createFleet(jfkWorld, standSnapper(jAp, jExtra), createGround(jAp.features))
 if (params.has('debug')) window.__fleet = fleet
 jfkWorld.add(fleet.grp)
 const traffic = createTraffic(jfkWorld, jExtra.features, jAp.features); jfkWorld.add(traffic.grp)
