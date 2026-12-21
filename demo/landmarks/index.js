@@ -1,0 +1,22 @@
+// The hand-built terminals. Each module exports: default build(b, opts) drawing origin-relative geometry with b.tri / b.quad(…, kind[, shade]),
+// ORIGIN (its scene position [x, z]), REPLACES ([[vertexCount, [cx, cz]], …]: the OSM rings it supersedes) and PRISMS() (scene-coordinate
+// [ring, height] pairs for roof / shadow logic). main.js draws every module listed here; ?lm=off turns them all off, ?lm=twa,t8 picks some.
+import * as twa from './twa.js'
+import * as t8 from './t8.js'
+
+export const LANDMARKS = { twa, t8 }
+
+// A builder that moves everything by (dx, dz), keeping the optional shade argument (kit.js placed() drops it).
+export function placedShaded(b, dx, dz) {
+  const P = ([x, y, z]) => [x + dx, y, z + dz]
+  return { tri: (p, q, r, k, s) => b.tri(P(p), P(q), P(r), k, s), quad: (p, q, r, t, k, s) => b.quad(P(p), P(q), P(r), P(t), k, s) }
+}
+
+// Which modules are on: all, unless ?lm=off or ?lm=name,name
+export function activeLandmarks(query) {
+  const v = query.get('lm')
+  if (v == null) return Object.entries(LANDMARKS)
+  if (v === 'off') return []
+  const want = new Set(v.split(','))
+  return Object.entries(LANDMARKS).filter(([n]) => want.has(n))
+}

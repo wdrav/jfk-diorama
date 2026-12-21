@@ -10,7 +10,7 @@ import { createGround } from './ground.js'
 import { buildOverpasses } from './overpass.js'
 import { paintRoads, paintRunway, paintTaxiways, paintTaxiOverpasses, mergeRunways } from './markings.js'
 import { createMiniMap, distanceKm } from './minimap.js'
-import buildTWA, { ORIGIN as TWA_AT, REPLACES as TWA_REPLACES, PRISMS as TWA_PRISMS } from './landmarks/twa.js'
+import { activeLandmarks, placedShaded } from './landmarks/index.js'
 
 THREE.ColorManagement.enabled = false // author colours = screen colours (it's a style demo)
 const $ = (s) => document.querySelector(s)
@@ -499,6 +499,10 @@ function groundPieces(p, overpass) {
   if (cur.length > 1) out.push(cur)
   return out
 }
+// What a landmark module draws with: tri(a,b,c,kind[,shade]) / quad(a,b,c,d,kind[,shade]). The optional trailing shade (0..1, default
+// 0.5 = neutral; the shader scales colour by 0.9 + 0.2 * shade) is how a module gets bay / panel patterns without extra palette slots.
+const landmarkBuilder = (b) => ({ tri: (p, q, r, k, s = 0.5) => b.tri(p, q, r, k, s), quad: (p, q, r, t, k, s = 0.5) => b.quad(p, q, r, t, k, s) })
+
 function buildAirport(ap, withGround = true, extra = null, land = null, overpass = null) {
   const b = new Builder(), grp = new THREE.Group()
   // flat layers, bottom to top
@@ -514,9 +518,10 @@ function buildAirport(ap, withGround = true, extra = null, land = null, overpass
   grp.add(ground)
   }
   const lights = [], roofs = roofGrid(), prisms = [], CLIP = withGround ? 4200 : Infinity, taxis = [], aprons = [], roads = []
-  // The hand-built TWA Flight Center (landmarks/twa.js) replaces these OSM outlines: the head house, its two flight tubes and the two
-  // hotel wings (by vertex count and centroid: they carry no tags). Only where the airport is drawn with its real ground.
-  const replaced = (r) => withGround && TWA_REPLACES.some(([n, [cx, cz]]) => Math.abs(r.length - n) <= 1 && Math.hypot(r.reduce((t, q) => t + q[0], 0) / r.length - cx, r.reduce((t, q) => t + q[1], 0) / r.length - cz) < 3)
+  // The hand-built terminals (landmarks/*.js: TWA Flight Center, Terminal 8, …) replace the OSM outlines they list in REPLACES (matched by
+  // vertex count and centroid: the rings carry no tags). Only where the airport is drawn with its real ground.
+  const lms = withGround ? activeLandmarks(params) : []
+  const replaced = (r) => lms.some(([, m]) => m.REPLACES.some(([n, [cx, cz]]) => Math.abs(r.length - n) <= 1 && Math.hypot(r.reduce((t, q) => t + q[0], 0) / r.length - cx, r.reduce((t, q) => t + q[1], 0) / r.length - cz) < 3))
   ap.features.forEach((f, i) => {
     if (f.k === 'building' && Math.hypot(...f.p[0]) > CLIP) return
     const ring = f.closed ? f.p.slice(0, -1) : f.p
@@ -573,9 +578,9 @@ function buildAirport(ap, withGround = true, extra = null, land = null, overpass
       roofs.mark(r, h); prisms.push([r, h]); rooftopPlant(b, r, h + (f.k === 'terminal' ? 0.6 : 0), i + 7e4)
     }
   }
-  if (withGround) { // TWA Flight Center + hotel wings: the module draws with b.tri/b.quad(…, kind); the scene's Builder also wants a shade
-    buildTWA({ tri: (p, q, r, k) => b.tri(p, q, r, k, 0.5), quad: (p, q, r, t, k) => b.quad(p, q, r, t, k, 0.5) }, { at: TWA_AT })
-    for (const [r, h] of TWA_PRISMS()) { roofs.mark(r, h); prisms.push([r, h]) }
+  for (const [, m] of lms) { // the modules draw origin-relative with b.tri/b.quad(…, kind[, shade]); the scene's Builder wants a shade
+    m.default(placedShaded(landmarkBuilder(b), m.ORIGIN[0], m.ORIGIN[1]))
+    for (const [r, h] of m.PRISMS()) { roofs.mark(r, h); prisms.push([r, h]) }
   }
   // roads, runways and taxiways with their markings (markings.js): flat layers, drawn in the order of L's keys
   const runways = mergeRunways(ap.features)
