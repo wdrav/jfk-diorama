@@ -11,6 +11,7 @@ import { buildOverpasses } from './overpass.js'
 import { paintRoads, paintRunway, paintTaxiways, paintTaxiOverpasses, mergeRunways } from './markings.js'
 import { createMiniMap, distanceKm } from './minimap.js'
 import { activeLandmarks, placedShaded, SIGNS } from './landmarks/index.js'
+import { inferJetBridges } from './jetbridges.js'
 
 THREE.ColorManagement.enabled = false // author colours = screen colours (it's a style demo)
 const $ = (s) => document.querySelector(s)
@@ -896,7 +897,9 @@ const minimap = createMiniMap($('#minimap'), worldLand)
 }
 
 const jOverpass = buildOverpasses(jAp.features)
-const jfkWorld = buildAirport(jAp, true, jExtra, jLand, jOverpass)
+// bridges for gate stands the OSM data has none for (jetbridges.js); drawn by the jet_bridge loop like the mapped ones. `jb=off` hides them.
+const jExtraJb = params.get('jb') === 'off' ? jExtra : { ...jExtra, features: [...jExtra.features, ...inferJetBridges(jAp.features, jExtra.features)] }
+const jfkWorld = buildAirport(jAp, true, jExtraJb, jLand, jOverpass)
 jfkWorld.userData.heightAt = () => 0
 // Pick default style from the current time in New York (DST-aware): sunset/sunrise look by day, night lights after dark.
 function nyStyle() {
