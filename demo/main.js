@@ -898,7 +898,7 @@ let liveriesLib = null, selected = null, down = null
 const fleet = createFleet(jfkWorld, standSnapper(jAp, jExtra), createGround(jAp.features, jOverpass))
 if (params.has('debug')) window.__fleet = fleet
 jfkWorld.add(fleet.grp)
-const traffic = createTraffic(jfkWorld, jExtra.features, jAp.features); jfkWorld.add(traffic.grp)
+const traffic = createTraffic(jfkWorld, jExtra.features, jAp.features, { overpass: jOverpass }); jfkWorld.add(traffic.grp)
 const GEO = { origin: jAp.origin, airport: 'JFK', name: 'JFK' }
 const HOME = { pos: [850, 650, 100], target: [250, 0, -520] } // JetBlue's T5 from the south-east
 const worlds = [jfkWorld]

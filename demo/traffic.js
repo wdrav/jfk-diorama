@@ -210,7 +210,8 @@ export function createTraffic(world, features, apFeatures, opts = {}) {
     // 40 m of pavement; whole service-road networks that are mostly such ways; service roads far from the terminals that
     // pavement surrounds on most sides). Landside roads, expressways and bridges keep their traffic.
     // TODO (later): the excluded airside service roads (tr.airside.ways) could carry airport ground vehicles (tugs, fuel trucks, belt loaders).
-    const pave = buildAirside(apFeatures, features, mergeRunways(apFeatures))
+    // taxiway overpass decks and ramps are not ground pavement: roads and cars pass under them
+    const flatPave = buildAirside(apFeatures, features, mergeRunways(apFeatures)), pave = opts.overpass ? (x, z) => (opts.overpass.isElevated(x, z) ? 41 : flatPave(x, z)) : flatPave
     const inBldg = buildBuildings(apFeatures, features)
     const air = new Set(), densify = (line, step) => {
       const q = []
