@@ -50,8 +50,10 @@ export class Feed extends DurableObject {
     this.feeds = Object.fromEntries(Object.keys(FEEDS).map((n) => [n, { t: 0, ac: null, next: 0 }]))
     this.cache = { t: 0, body: null }
     this.memory = {}; this.tracks = new Map(); this.dirty = new Set(); this.saved = Date.now() / 1000; this.memDirty = false
+    this.ideas = []; this.ideaRate = new Map(); this.voteRate = new Set()
     ctx.blockConcurrencyWhile(async () => { // pick up where a restarted object left off
       this.memory = (await ctx.storage.get('memory')) || {}
+      this.ideas = (await ctx.storage.get('ideas')) || []
       const now = Date.now() / 1000
       for (const [k, tr] of await ctx.storage.list({ prefix: 'tr:' }))
         if (now - tr.heard < TRACK_FORGET) this.tracks.set(k.slice(3), tr)
@@ -61,6 +63,8 @@ export class Feed extends DurableObject {
   async fetch(request) {
     const path = new URL(request.url).pathname, now = Date.now() / 1000
     if (path === '/api/ingest') return this.ingest(request)
+    if (path === '/api/ideas') return request.method === 'POST' ? this.postIdea(request) : this.listIdeas()
+    if (path === '/api/ideas/vote' && request.method === 'POST') return this.voteIdea(request)
     this.lastVisit = now
     // the alarm only samples when no relay is pushing (pushes already update tracks); each alarm is a billed request
     if (!this.relayFresh() && !(await this.ctx.storage.getAlarm())) await this.ctx.storage.setAlarm(Date.now() + SAMPLE_S * 1000)
@@ -176,6 +180,46 @@ export class Feed extends DurableObject {
       if (now - k.t > REMEMBER_H * 3600 || ground.some((b) => (b.x - k.a.x) ** 2 + (b.z - k.a.z) ** 2 < SAME_STAND_M ** 2)) { delete m[h]; this.memDirty = true }
     }
     return Object.entries(m).filter(([h]) => !heard[h]).map(([, k]) => ({ ...k.a, remembered: true, age: Math.round(now - k.t) }))
+  }
+
+  listIdeas() {
+    const ideas = [...this.ideas].sort((a, b) => (b.votes - a.votes) || (b.ts - a.ts))
+    return json(JSON.stringify({ ideas }))
+  }
+
+  async postIdea(request) {
+    const ip = request.headers.get('CF-Connecting-IP') || 'anon', now = Date.now()
+    const last = this.ideaRate.get(ip) || 0
+    if (now - last < 30_000) return json(JSON.stringify({ error: 'Please wait 30 seconds between submissions.' }), 429)
+    let body
+    try { body = await request.json() } catch { return json('{"error":"Invalid JSON"}', 400) }
+    const text = String(body?.text || '').replace(/\s+/g, ' ').trim()
+    const name = String(body?.name || '').replace(/\s+/g, ' ').trim().slice(0, 40) || 'Anonymous'
+    if (text.length < 3 || text.length > 400) return json(JSON.stringify({ error: 'Please enter 3–400 characters.' }), 400)
+    const idea = { id: crypto.randomUUID().slice(0, 8), text, name, ts: Math.floor(now / 1000), votes: 1 }
+    this.ideas.push(idea)
+    if (this.ideas.length > 200) {
+      this.ideas.sort((a, b) => (b.votes - a.votes) || (b.ts - a.ts))
+      this.ideas.length = 200
+    }
+    this.ideaRate.set(ip, now)
+    this.voteRate.add(`${ip}:${idea.id}`)
+    await this.ctx.storage.put('ideas', this.ideas)
+    return json(JSON.stringify({ idea }), 201)
+  }
+
+  async voteIdea(request) {
+    const ip = request.headers.get('CF-Connecting-IP') || 'anon'
+    let body
+    try { body = await request.json() } catch { return json('{"error":"Invalid JSON"}', 400) }
+    const id = String(body?.id || ''), idea = this.ideas.find((x) => x.id === id)
+    if (!idea) return json('{"error":"Idea not found"}', 404)
+    const key = `${ip}:${id}`
+    if (this.voteRate.has(key)) return json(JSON.stringify({ idea }))
+    this.voteRate.add(key)
+    idea.votes = (idea.votes || 0) + 1
+    await this.ctx.storage.put('ideas', this.ideas)
+    return json(JSON.stringify({ idea }))
   }
 
   async save(all = false) { // tracks changed since the last save (one key per plane, small values), and the parked memory
