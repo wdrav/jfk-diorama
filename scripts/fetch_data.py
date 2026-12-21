@@ -290,12 +290,39 @@ def airport(name, origin, bb, buildings=True):
             continue
         t = el.get("tags", {})
         kind = t.get("aeroway") or "building"
-        feats.append({"k": kind, "ref": t.get("ref"), "n": t.get("name"),
+        feats.append({"k": kind, "id": el["id"], "ref": t.get("ref"), "n": t.get("name"),
                       "w": t.get("width"), "h": round(height_of(t), 1) if kind in ("building", "terminal", "hangar", "tower") else 0,
+                      "bridge": t.get("bridge") in ("yes", "viaduct", "movable"), "layer": _int(t.get("layer")) or 0,
                       "closed": g[0] == g[-1], "p": [p(pt["lat"], pt["lon"]) for pt in g]})
     json.dump({"origin": origin, "features": feats}, open(f"{OUT}/{name}_airport.json", "w"))
     from collections import Counter
     print("  ", Counter(f["k"] for f in feats))
+
+
+def aerobridges(name, origin, bb):
+    """Patch id / bridge / layer onto the existing runway and taxiway features (matched by identical point lists), leaving the rest of the file as is."""
+    print(f"{name} runway / taxiway bridges…")
+    d = overpass(f'[out:json][timeout:90];way["aeroway"~"runway|taxiway"]({bb});out tags geom;')
+    p = proj(origin)
+    path = f"{OUT}/{name}_airport.json"
+    ap = json.load(open(path))
+    by = {}
+    for f in ap["features"]:
+        if f["k"] in ("runway", "taxiway"):
+            by.setdefault(json.dumps(f["p"]), []).append(f)
+    hit = br = 0
+    for el in d["elements"]:
+        g = el.get("geometry")
+        if not g:
+            continue
+        t = el.get("tags", {})
+        for f in by.get(json.dumps([list(p(pt["lat"], pt["lon"])) for pt in g]), []):
+            if f["k"] != t.get("aeroway") or f.get("id"):
+                continue
+            f["id"] = el["id"]; f["bridge"] = t.get("bridge") in ("yes", "viaduct", "movable"); f["layer"] = _int(t.get("layer")) or 0
+            hit += 1; br += f["bridge"]
+    json.dump(ap, open(path, "w"))
+    print("  matched", hit, "ways,", br, "bridges")
 
 
 def tidy_roads(name="jfk"):
@@ -354,6 +381,8 @@ if __name__ == "__main__":
         fix_terminal_heights(); sys.exit()
     if sys.argv[1:] == ["roads"]:
         tidy_roads(); sys.exit()
+    if sys.argv[1:] == ["aerobridges"]:  # just id / bridge / layer on the runway and taxiway ways
+        aerobridges("jfk", JFK, "40.615,-73.835,40.668,-73.738"); sys.exit()
     if sys.argv[1:] == ["planes"]:  # just refresh the fallback snapshot
         planes("jfk", JFK, 10, also_lol=True); sys.exit()
     if sys.argv[1:] == ["ground"]:  # just the land cover and the water mask
