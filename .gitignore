@@ -29,3 +29,6 @@ vendor/*.local-backup/
 dist/
 .wrangler/
 worker/stands.json
+
+# Reference photos for modelling terminals (copyrighted; local only)
+refs/
