@@ -8,7 +8,9 @@ import { createPlaneLights } from './planelights.js'
 import { createTraffic } from './traffic.js'
 import { createGround } from './ground.js'
 import { buildOverpasses } from './overpass.js'
-import { paintRoads, paintRunway, paintTaxiways, paintTaxiOverpasses, mergeRunways } from './markings.js'
+import { tidyRoads } from './roadnet.js'
+import { paintRoads } from './roads.js'
+import { paintRunway, paintTaxiways, paintTaxiOverpasses, mergeRunways } from './markings.js'
 import { createMiniMap, distanceKm } from './minimap.js'
 import { activeLandmarks, placedShaded, SIGNS } from './landmarks/index.js'
 import { inferJetBridges } from './jetbridges.js'
@@ -585,7 +587,9 @@ function buildAirport(ap, withGround = true, extra = null, land = null, overpass
   }
   // roads, runways and taxiways with their markings (markings.js): flat layers, drawn in the order of L's keys
   const runways = mergeRunways(ap.features)
-  paintRoads(L.road, roads, b)
+  const net = tidyRoads(roads, (p) => aprons.some((r) => inside(p, r)))
+  grp.userData.roads = net // traffic drives on exactly what is drawn
+  paintRoads(L.road, net, b)
   for (const rw of runways) paintRunway(L, lights, rw)
   paintTaxiways(L, overpass ? taxis.flatMap((p) => groundPieces(p, overpass)) : taxis, runways, aprons)
   if (overpass) paintTaxiOverpasses(b, overpass.zones)
@@ -911,7 +915,7 @@ let liveriesLib = null, selected = null, down = null
 const fleet = createFleet(jfkWorld, standSnapper(jAp, jExtra), createGround(jAp.features, jOverpass))
 if (params.has('debug')) window.__fleet = fleet
 jfkWorld.add(fleet.grp)
-const traffic = createTraffic(jfkWorld, jExtra.features, jAp.features, { overpass: jOverpass }); jfkWorld.add(traffic.grp)
+const traffic = createTraffic(jfkWorld, [...jExtra.features.filter((f) => f.k !== 'road'), ...jfkWorld.userData.roads], jAp.features, { overpass: jOverpass }); jfkWorld.add(traffic.grp)
 const GEO = { origin: jAp.origin, airport: 'JFK', name: 'JFK' }
 const HOME = { pos: [850, 650, 100], target: [250, 0, -520] } // JetBlue's T5 from the south-east
 const worlds = [jfkWorld]

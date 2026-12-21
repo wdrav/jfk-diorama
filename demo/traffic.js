@@ -2,9 +2,10 @@
 // colours, no textures). Rendering: one InstancedMesh per model for cars close enough to see detail, plus ONE box-shaped
 // InstancedMesh for cars that cover only a few pixels; night headlights/tail lights are one Points object with one shared
 // shader. Simulation: a directed graph from the roads' shared node ids, right-hand lanes at the offsets markings.js paints,
-// IDM car-following per lane, a random walk at junctions. All state is in typed arrays; nothing allocates per frame.
+// IDM car-following per lane, an errand per car (a terminal, then out). All state is in typed arrays; nothing allocates per frame.
 import * as THREE from 'three'
-import { laneOffsets, laneLine, mergeRunways } from './markings.js'
+import { laneOffsets, laneLine } from './roads.js'
+import { mergeRunways } from './markings.js'
 
 const params = new URLSearchParams(location.search)
 const DRIVE = new Set(['motorway', 'motorway_link', 'trunk', 'trunk_link', 'primary', 'primary_link', 'secondary', 'secondary_link', 'tertiary', 'tertiary_link', 'unclassified', 'residential', 'living_street', 'service'])
@@ -20,6 +21,9 @@ const MIX = [ // sedan suv taxi van pickup box police bus
   [15, 12, 3, 18, 22, 25, 1, 4],
   [14, 12, 36, 12, 2, 4, 3, 17],
 ]
+// Every car has an errand: drive to one terminal's kerb, maybe stop there, then leave the airport (or, for some, just pass through).
+const TERMINALS = [['t1', -960, -190], ['t4', -400, -300], ['t5', 90, -520], ['t6', -250, -640], ['t8', -1050, -580]] // [name, x, z] of the entrance side (New Terminal One isn't open)
+const EXIT = TERMINALS.length, OUTSIDE = 2600 // m from the middle of the airport: anywhere beyond counts as having left
 const PAINT = [['#ececec', 28], ['#33363d', 22], ['#7a7e86', 14], ['#bcc0c6', 16], ['#2c4f8f', 7], ['#a8262b', 7], ['#2f5d46', 3], ['#b79c6e', 3]]
 const TAXI = '#f7c01a'
 const FAR = { bus: '#c8d2e6', police: '#1a1d24' } // box colour of the types whose paint doesn't vary
@@ -257,7 +261,7 @@ export function createTraffic(world, features, apFeatures, opts = {}) {
         airside.total++
         if (air.has(w)) { airside.segments++; continue }
         if (!mw && !link && !w.bridge && frac(densify(pts, 6))[0] > 0.5) { airside.pavement++; airside.segments++; continue } // lies on an apron / taxiway / runway
-        const mid = pts[pts.length >> 1], inTerm = terms.some((t) => Math.hypot(t[0] - mid[0], t[1] - mid[1]) < 430)
+        const mid = pts[pts.length >> 1], inTerm = terms.some((t) => Math.hypot(t[0] - mid[0], t[1] - mid[1]) < 430) || TERMINALS.some(([, x, z]) => Math.hypot(x - mid[0], z - mid[1]) < 430)
         let cat = mw && !link ? 0 : link ? 0 : /^(primary|secondary|tertiary|unclassified)/.test(w.hw) ? 1 : 2
         if (inTerm && (w.hw === 'service' || w.hw === 'unclassified' || w.hw === 'residential' || w.hw === 'motorway_link')) cat = 3
         if (cat === 2 && w.oneway && (w.nl || 0) >= 3) cat = 3
@@ -292,19 +296,49 @@ export function createTraffic(world, features, apFeatures, opts = {}) {
       L.dx[n - 1] = L.dx[n - 2]; L.dy[n - 1] = L.dy[n - 2]; L.dz[n - 1] = L.dz[n - 2]; L.len = L.cum[n - 1]
       return (e.lanes[k] = L)
     }
+    // ------------------------------------------------------------ errands
+    // For each terminal, and for leaving: the driving distance from the end of every edge (Dijkstra, backwards through the graph).
+    const rings = [...apFeatures.filter((f) => f.k === 'terminal' && f.p?.length > 2).map((f) => f.p), ...features.filter((f) => f.k === 'terminal' && f.ring?.length > 2).map((f) => f.ring)]
+    const toRing = (x, z) => { let d = 1e9; for (const r of rings) for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const ax = r[j][0], az = r[j][1], bx = r[i][0] - ax, bz = r[i][1] - az, t = Math.max(0, Math.min(1, ((x - ax) * bx + (z - az) * bz) / (bx * bx + bz * bz || 1))); d = Math.min(d, Math.hypot(x - ax - t * bx, z - az - t * bz)) } return d }
+    const goals = Array.from({ length: EXIT + 1 }, () => [])
+    for (const e of E) {
+      e.kerb = -1; e.k0 = e.k1 = 0 // the terminal whose kerb this is, and the stretch beside the building
+      if (Math.hypot(e.b.x, e.b.z) > OUTSIDE || !e.b.out.length) goals[EXIT].push(e)
+      if (e.cat !== 3 || !e.way.oneway || e.nl < 2 || e.len < 25) continue
+      const q = densify(e.way.line.slice(e.i0, e.i1 + 1), 8), near = q.map((p) => toRing(p[0], p[1]) < 45)
+      const a = near.indexOf(true), b = near.lastIndexOf(true); if (b - a < 4) continue
+      const m = q[(a + b) >> 1]; let best = 0, bd = 1e9
+      TERMINALS.forEach(([, x, z], i) => { const d = Math.hypot(m[0] - x, m[1] - z); if (d < bd) { bd = d; best = i } })
+      if (bd < 260) { e.kerb = best; e.k0 = a / (q.length - 1); e.k1 = b / (q.length - 1); goals[best].push(e) }
+    }
+    const inE = new Map(); for (const e of E) (inE.get(e.b) || inE.set(e.b, []).get(e.b)).push(e)
+    const field = goals.map((g) => {
+      const D = new Float32Array(E.length).fill(1e9), heap = []
+      const push = (d, id) => { let i = heap.length; heap.push([d, id]); while (i) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p } }
+      const pop = () => { const t = heap[0], l = heap.pop(); if (heap.length) { heap[0] = l; for (let i = 0; ;) { let c = 2 * i + 1; if (c >= heap.length) break; if (c + 1 < heap.length && heap[c + 1][0] < heap[c][0]) c++; if (heap[i][0] <= heap[c][0]) break; [heap[i], heap[c]] = [heap[c], heap[i]]; i = c } } return t }
+      for (const e of g) { D[e.id] = 0; push(0, e.id) }
+      while (heap.length) {
+        const [d, id] = pop(); if (d > D[id]) continue
+        const e = E[id], nd = d + e.len * (e.cat === 2 ? 2.5 : 1) // service roads are nobody's short cut
+        for (const p of inE.get(e.a) || []) if (p !== e.rev && nd < D[p.id]) { D[p.id] = nd; push(nd, p.id) }
+      }
+      return D
+    })
+    const open = TERMINALS.map((_, i) => i).filter((i) => goals[i].length)
     const heads = (e) => { if (!e.head) { e.head = new Int32Array(e.nl).fill(-1); e.tail = new Int32Array(e.nl).fill(-1) } return e }
 
     // spawn weights: cars per edge ~ density * lane-km
     const wEdges = E.filter((e) => e.rho > 0.001 && e.len > 8), cumW = new Float64Array(wEdges.length)
     let tot = 0; wEdges.forEach((e, i) => { tot += e.rho * e.len * e.nl; cumW[i] = tot })
     if (!wEdges.length) return
-    tr.stats = { airside: { service: airside.ways.length, onPavement: airside.pavement, excludedSegments: airside.segments, segments: airside.total }, edges: E.length, nodes: nodes.size, cars: 0, buildMs: Math.round(performance.now() - tb) }
+    tr.stats = { airside: { service: airside.ways.length, onPavement: airside.pavement, excludedSegments: airside.segments, segments: airside.total }, kerbs: Object.fromEntries(TERMINALS.map(([k], i) => [k, goals[i].length])), edges: E.length, nodes: nodes.size, cars: 0, buildMs: Math.round(performance.now() - tb) }
 
     // ------------------------------------------------------------ car state
     const N = CAP
     const alive = new Uint8Array(N), dying = new Uint8Array(N), typ = new Uint8Array(N), eid = new Int32Array(N), lan = new Uint8Array(N)
     const S = new Float32Array(N), V = new Float32Array(N), vf = new Float32Array(N), CL = new Float32Array(N), fade = new Float32Array(N), stuck = new Float32Array(N)
     const nxe = new Int32Array(N), nxl = new Uint8Array(N), turnV = new Float32Array(N), seg = new Int32Array(N)
+    const goal = new Uint8Array(N), wait = new Float32Array(N), stopAt = new Float32Array(N) // errand; seconds left at the kerb; where on this edge to stop (< 0: not)
     const ahead = new Int32Array(N), behind = new Int32Array(N), bd = new Float32Array(N), bx = new Float32Array(N), bz = new Float32Array(N)
     const PX = new Float32Array(N), PY = new Float32Array(N), PZ = new Float32Array(N), HX = new Float32Array(N), HY = new Float32Array(N), HZ = new Float32Array(N), COL = new Float32Array(N * 3)
     const free = new Int32Array(N); let nFree = 0; for (let i = N - 1; i >= 0; i--) free[nFree++] = i
@@ -353,18 +387,20 @@ export function createTraffic(world, features, apFeatures, opts = {}) {
       return Math.abs(cx) < cw + pad && Math.abs(cy) < cw + pad
     }
 
+    const big = (t) => t === 7 || t === 5 // buses and box trucks keep off two-way service roads (hotel loops, car parks)
+    const tight = (e) => e.way.hw === 'service' && !e.way.oneway
     function chooseNext(i) {
       const e = E[eid[i]], k = lan[i], list = e.b.out
-      let n = 0, sum = 0
+      if (e.kerb === goal[i]) goal[i] = EXIT // been there: head home
+      const D = field[goal[i]], F = D[e.id] < 1e8 ? D : field[EXIT]
+      let n = 0, sum = 0, best = 1e9
+      for (let j = 0; j < list.length; j++) { const c = list[j]; if (c !== e.rev) best = Math.min(best, F[c.id] + c.len) }
       for (let j = 0; j < list.length && n < 16; j++) {
         const c = list[j]; if (c === e.rev) continue
         const cosA = e.s1[0] * c.s0[0] + e.s1[1] * c.s0[1]
         let w = cosA < -0.5 ? 0.02 : Math.pow(0.25 + (cosA + 1) / 2, 2)
-        if (c.cat === e.cat && !c.link) w *= 3; else if (c.way.hw === e.way.hw) w *= 2
-        if (e.cat === 0 && !e.link && c.link) w *= k === e.nl - 1 ? 0.35 : 0 // leave an expressway from its right-hand lane
-        if (c.cat === 2 && e.cat !== 2) w *= 0.3
-        w *= 0.25 + Math.min(1, c.rho * 3)
-        if (e.cat === 3 && c.cat === 3) w *= 2
+        w *= best < 1e8 ? Math.exp(-Math.min(30, (F[c.id] + c.len - best) / 60)) : 1 // the way to the errand, or one nearly as short
+        if (big(typ[i]) && tight(c)) w *= 0.001
         CAND[n] = c; W8[n++] = w; sum += w
       }
       if (!n || sum <= 0) { nxe[i] = -1; turnV[i] = 3; return }
@@ -375,6 +411,8 @@ export function createTraffic(world, features, apFeatures, opts = {}) {
       const kr = e.nl - 1 - k; let k2 = c.nl - 1 - Math.min(kr, c.nl - 1)
       if (c.nl > 1 && Math.random() < 0.18) k2 = Math.max(0, Math.min(c.nl - 1, k2 + (Math.random() < 0.5 ? -1 : 1)))
       nxl[i] = k2
+      // some of those arriving at their terminal pull up in the kerb lane for a moment
+      if (c.kerb >= 0 && c.kerb === goal[i] && Math.random() < 0.55) nxl[i] = c.nl - 1
       turnV[i] = Math.min(c.vmax * vf[i], cosA > 0.985 ? 99 : cosA > 0.9 ? 12 : cosA > 0.6 ? 8 : cosA > 0 ? 5.5 : 3.5)
     }
 
@@ -390,6 +428,7 @@ export function createTraffic(world, features, apFeatures, opts = {}) {
         if (sd(px, pz) > -60) continue
         if (!anywhere && tries < 7 && inView(px, pz, 0.15)) continue
         const t = pickMix(e.cat), len = TL[t]
+        if (big(t) && tight(e)) continue
         heads(e)
         // room around it?
         let c = e.tail[k]; while (c >= 0 && S[c] < s) c = ahead[c]
@@ -400,6 +439,7 @@ export function createTraffic(world, features, apFeatures, opts = {}) {
         alive[i] = 1; dying[i] = 0; typ[i] = t; eid[i] = e.id; lan[i] = k; S[i] = s; seg[i] = sg; CL[i] = len
         vf[i] = 0.88 + Math.random() * 0.24; if (t === 7) vf[i] *= 0.92; if (t === 5) vf[i] *= 0.94
         V[i] = Math.min(e.vmax * vf[i], 12) * (0.6 + 0.4 * Math.random()); fade[i] = 0; stuck[i] = 0; bd[i] = BLEND; bx[i] = bz[i] = 0
+        goal[i] = open.length && Math.random() < 0.7 ? open[(Math.random() * open.length) | 0] : EXIT; wait[i] = 0; stopAt[i] = -1
         setColor(i, t); insertAt(i, e, k, s); chooseNext(i); nAlive++
         return true
       }
@@ -432,6 +472,11 @@ export function createTraffic(world, features, apFeatures, opts = {}) {
           let v0 = e.vmax * vf[i]
           const dEnd = len - s
           if (dEnd < 80) { const va = Math.sqrt(turnV[i] * turnV[i] + 2 * B_APP * Math.max(0, dEnd)); if (va < v0) v0 = va }
+          if (stopAt[i] >= 0) { // pulling up at the kerb: a standing obstacle at the spot, until the wait is over
+            const d = stopAt[i] - s
+            if (d < 1.5 && v < 0.6) { wait[i] -= dt; stuck[i] = 0; if (wait[i] <= 0) stopAt[i] = -1 }
+            if (stopAt[i] >= 0 && d + 2 < gap) { gap = d + 2; vL = 0 }
+          }
           const r = v / v0, dv = v - vL
           const sStar = S0 + Math.max(0, v * T_GAP + (v * dv) / (2 * Math.sqrt(A_MAX * B_COMF)))
           const g = Math.max(gap, 0.3)
@@ -451,7 +496,9 @@ export function createTraffic(world, features, apFeatures, opts = {}) {
             bx[i] = L.x[L.n - 1] - NL.x[0] + bx[i] * q0; bz[i] = L.z[L.n - 1] - NL.z[0] + bz[i] * q0
             if (Math.abs(bx[i]) + Math.abs(bz[i]) > 14) bx[i] = bz[i] = 0
             bd[i] = 0
-            unlink(i); eid[i] = ne.id; lan[i] = nk; s -= len; seg[i] = 0; pushTail(i, ne, nk); chooseNext(i)
+            unlink(i); eid[i] = ne.id; lan[i] = nk; s -= len; seg[i] = 0; pushTail(i, ne, nk)
+            stopAt[i] = ne.kerb >= 0 && ne.kerb === goal[i] && nk === ne.nl - 1 && ne.nl > 1 && Math.random() < 0.6 ? Math.min(NL.len - 6, 12 + NL.len * (ne.k0 + Math.random() * (ne.k1 - ne.k0))) : -1
+            wait[i] = 4 + Math.random() * 7; chooseNext(i)
           }
           if (frameNo % 24 === i % 24 && sd(PX[i], PZ[i]) > -25) { S[i] = s; die(i); continue } // reached the data edge
         }
@@ -565,7 +612,9 @@ export function createTraffic(world, features, apFeatures, opts = {}) {
       const cat = [0, 0, 0, 0], laneKm = [0, 0, 0, 0], inner = [0, 0, 0, 0]
       for (let i = 0; i < N; i++) if (alive[i] && !dying[i]) { cat[E[eid[i]].cat]++; if (Math.hypot(PX[i], PZ[i]) < 2000) inner[E[eid[i]].cat]++ }
       for (const e of E) if (Math.hypot(e.a.x, e.a.z) < 2000) laneKm[e.cat] += e.len * e.nl / 1000
-      return { pairs, overlap, minGap, unordered, meanV: vs / nv, slow, cars: nv, cat, inner, laneKm }
+      const bad = []; for (const e of E) for (let k = 0; k < e.nl; k++) { const L = lane(e, k); if (!(L.len > 0) || L.x.some((v) => !(Math.abs(v) < 1e5)) || L.dx.some((v) => !(Math.abs(v) <= 1.01)) || L.y.some((v) => !(v >= -1 && v < 20))) bad.push({ id: e.way.id, k, len: L.len, x: [...L.x].slice(0, 4), y: [...L.y].slice(0, 4), tp: e.way.tp }) }
+      for (let i = 0; i < N; i++) if (alive[i] && !(V[i] >= 0)) bad.push({ car: i, way: E[eid[i]].way.id })
+      return { bad, pairs, overlap, minGap, unordered, meanV: vs / nv, slow, cars: nv, cat, inner, laneKm }
     }
     window.__traffic = tr
   }
