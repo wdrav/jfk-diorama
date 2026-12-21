@@ -4,10 +4,11 @@
 import * as twa from './twa.js'
 import * as t1 from './t1.js'
 import * as nt1 from './nt1.js'
+import * as t4 from './t4.js'
 import * as t5 from './t5.js'
 import * as t8 from './t8.js'
 
-export const LANDMARKS = { twa, t1, nt1, t5, t8 }
+export const LANDMARKS = { twa, t1, nt1, t4, t5, t8 }
 
 // A builder that moves everything by (dx, dz), keeping the optional shade argument (kit.js placed() drops it).
 export function placedShaded(b, dx, dz) {
