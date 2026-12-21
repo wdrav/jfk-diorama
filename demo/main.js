@@ -11,7 +11,7 @@ import { buildOverpasses } from './overpass.js'
 import { tidyRoads } from './roadnet.js'
 import { paintRoads, computeRoadHeights } from './roads.js'
 import { clearance, cutOpenings, walkwayBase } from './passages.js'
-import { createMotion, DELAY } from './motion.js'
+import { createMotion, crosses, DELAY } from './motion.js'
 import { prepareRail, drawRail, createTrains } from './airtrain.js'
 import { createNightLights, lightRoads, lightAprons, lightTaxiways } from './nightlights.js'
 import { paintRunway, paintTaxiways, paintTaxiOverpasses, mergeRunways } from './markings.js'
@@ -753,13 +753,13 @@ function standSnapper(ap, extra = null) {
     const p0 = f.p[0], p1 = f.p[f.p.length - 1]
     return (jb(p0, p1) || term(p0, p1) || 1) < 0 ? [p1, p0] : [p0, p1] // [outer end, gate end]
   })
-  return (x, z) => {
+  return (x, z, free = null) => { // free(stand): may this plane use it?
     let best = null, bd = 45
     for (const [a, b] of segs) {
       const dx = b[0] - a[0], dz = b[1] - a[1], L2 = dx * dx + dz * dz || 1
       const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / L2))
       const d = Math.hypot(a[0] + dx * t - x, a[1] + dz * t - z)
-      if (d < bd) { bd = d; const L = Math.sqrt(L2); best = { gate: b, dir: [dx / L, dz / L] } }
+      if (d < bd) { const L = Math.sqrt(L2), st = { gate: b, dir: [dx / L, dz / L] }; if (!free || free(st)) { bd = d; best = st } }
     }
     return best
   }
@@ -789,7 +789,12 @@ function createFleet(world, snap, ground) {
     const [L] = dims(a.type, a.cat)
     let x = a.x, z = a.z
     let track = a.track
-    const stand = snap && a.ground && (a.gs || 0) < 3 && snap(x, z)
+    // one plane per stand: not one that is taken, nor one whose line crosses a plane already parked next to it
+    const at = (s) => ({ x: s.gate[0] - s.dir[0] * (L * 0.45 + 6), z: s.gate[1] - s.dir[1] * (L * 0.45 + 6), yaw: Math.atan2(-s.dir[1], s.dir[0]) })
+    const free = (s) => { const me = at(s); return !list.some((q) => q !== p && q.pose && !q.hidden && crosses(me, L, q.pose, dims(q.a.type, q.a.cat)[0])) }
+    const stand = snap && a.ground && (a.gs || 0) < 3 && snap(x, z, free)
+    p.pose = stand ? at(stand) : null
+    p.hidden = !!a.remembered && !stand && !!snap(x, z) // a remembered plane whose stand has a newer one on it: it has left
     if (stand) {
       x = stand.gate[0] - stand.dir[0] * (L * 0.45 + 6); z = stand.gate[1] - stand.dir[1] * (L * 0.45 + 6)
       a.track = track = (THREE.MathUtils.radToDeg(Math.atan2(stand.dir[0], -stand.dir[1])) + 360) % 360
@@ -898,8 +903,10 @@ function createFleet(world, snap, ground) {
     if (`${a.cs}|${a.type}|${a.reg}` !== oldKey && liveriesLib) paintPlane(p, fleet, liveriesLib) // callsign or type arrived late
   }
   let clock = Infinity // page clock minus server clock
+  /** Once a frame, before the planes move. */
+  fleet.space = () => { if (!fleet.live) return; const l = []; for (const p of list) if (p.mo && !p.hidden) l.push(p.sp ??= { m: p.mo, L: dims(p.a.type, p.a.cat)[0] }); motion.space(l) }
   /** After the tab was hidden: forget where planes were heading. */
-  fleet.resync = () => { for (const p of list) if (p.mo) p.mo = motion.create() }
+  fleet.resync = () => { for (const p of list) if (p.mo) { p.mo = motion.create(); p.sp = null } }
   /** Merge a feed response: update known planes, add new ones, drop those not heard from for a while. */
   fleet.ingest = (data, live) => {
     const now = performance.now() / 1000, seen = new Set()
@@ -907,7 +914,7 @@ function createFleet(world, snap, ground) {
     fleet.live = live // before place(): the ground prediction depends on it
     // The reply says when it was captured; a cached one can be seconds old. The quickest reply so far tells how the server's clock relates to ours.
     if (live) clock = Math.min(clock + 0.006, now - (data.captured || Infinity))
-    for (const a of data.aircraft) {
+    for (const a of [...data.aircraft].sort((a, b) => !!a.remembered - !!b.remembered)) { // planes we hear now choose their stands first
       const tRef = live ? (Number.isFinite(clock) ? data.captured + clock : now) - (a.age || 0) : now
       seen.add(a.hex)
       const p = byHex.get(a.hex)
@@ -1512,6 +1519,7 @@ function frame(now) {
   fleet.lights.tick((now - t0) / 1000, (pixel > 1 ? rtPixel : rtSmooth).height)
   airtrain?.tick(now, S)
   traffic.tick(now, camera, S, (pixel > 1 ? rtPixel : rtSmooth).height)
+  fleet.space()
   fleet.list.forEach((p) => {
     fleet.position(p, nowS, p.m.position)
     if (p.mo) { p.m.rotation.y = p.yaw; p.m.rotation.z = p.pitch }
@@ -1521,11 +1529,12 @@ function frame(now) {
     }
     const d = camera.position.distanceTo(p.m.position), size = Math.max(p.m.userData.size, 28)
     const minPx = p.mo ? 14 + 6 * THREE.MathUtils.smoothstep(p.mo.y, 0, 90) : p.a.ground ? 14 : 20
-    p.m.scale.setScalar(Math.max(1, (minPx * d * 2 * tanF) / (H * size)))
+    const vis = p.mo ? (p.hidden ? 0 : p.mo.vis * p.mo.vis * (3 - 2 * p.mo.vis)) : p.hidden ? 0 : 1 // fading in or out (new, or moved after a gap in its reports)
+    p.m.visible = vis > 0.01; p.m.scale.setScalar(Math.max(1, (minPx * d * 2 * tanF) / (H * size)) * Math.max(vis, 0.01))
     if (!p.spin) { p.spin = []; p.m.traverse((o) => o.userData.spin && p.spin.push(o)) } // rotors, found once per model
     for (const o of p.spin) o.rotation.y += 0.5
     if (p.shadow) {
-      const sun = STYLES[style].sun, cast = STYLES[style].cast && p.m.position.y < 900
+      const sun = STYLES[style].sun, cast = STYLES[style].cast && p.m.position.y < 900 && vis > 0.01
       p.shadow.visible = !!cast
       if (cast) {
         const kx = sun[0] / sun[1], kz = sun[2] / sun[1], g = W.userData.heightAt(p.m.position.x, p.m.position.z) + 1.1
@@ -1535,7 +1544,7 @@ function frame(now) {
       }
     }
     tmp.copy(p.m.position).project(camera)
-    const show = !(p.d ?? p.a).ground || d < 2500
+    const show = vis > 0.5 && (!(p.d ?? p.a).ground || d < 2500)
     if (show && tmp.z < 1 && Math.abs(tmp.x) < 1.05 && Math.abs(tmp.y) < 1.05) {
       p.el.style.display = 'block'
       p.el.style.left = `${(tmp.x + 1) / 2 * innerWidth}px`; p.el.style.top = `${(1 - tmp.y) / 2 * H}px`

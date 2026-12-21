@@ -8,6 +8,16 @@
 export const DELAY = Number(globalThis.process?.env?.DELAY) || 12
 const hyp = Math.hypot, KT = 0.5144, FT = 0.3048, D2R = Math.PI / 180
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v), ss = (v, a, b) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t) }
+/** Do two planes on the ground stand in each other? Poses { x, z, yaw }, lengths in m: their fuselages (4 m either side of the middle) touch. */
+export function crosses(p, lp, q, lq) {
+  if (hyp(p.x - q.x, p.z - q.z) > (lp + lq) / 2) return false
+  for (const [u, lu, v, lv] of [[p, lp, q, lq], [q, lq, p, lp]]) for (let k = -0.5; k <= 0.5; k += 0.125) {
+    const x = u.x + Math.cos(u.yaw) * lu * k - v.x, z = u.z - Math.sin(u.yaw) * lu * k - v.z, c = Math.cos(v.yaw), s = Math.sin(v.yaw)
+    if (Math.abs(x * c - z * s) < lv * 0.5 && Math.abs(x * s + z * c) < 4) return true
+  }
+  return false
+}
+const FADE = 0.35 // s
 const TABLE = 24, GLIDE = Math.tan(3 * D2R), FLARE = 210 // m either side of the aiming point over which the descent rounds out
 
 export function createMotion(ground) {
@@ -25,7 +35,7 @@ export function createMotion(ground) {
     return null
   }
 
-  const create = () => ({ K: [], leg: null, x: 0, z: 0, h: 0, y: 0, v: 0, vh: 0, vy: 0, up: false, dx: 1, dz: 0, yaw: 0, pitch: 0, T: null, live: false })
+  const create = () => ({ K: [], leg: null, x: 0, z: 0, h: 0, y: 0, v: 0, vh: 0, vy: 0, up: false, vis: 0, jump: false, rate: 1, want: 1, dx: 1, dz: 0, yaw: 0, pitch: 0, T: null, live: false })
 
   // ---------------------------------------------------------------- 1. reports -> knots
   function report(m, a, t, park = null) { // a: the feed's report; t: when it was measured (page clock); park: { x, z, dx, dz } when at a stand
@@ -98,7 +108,21 @@ export function createMotion(ground) {
     for (let i = 0; i <= TABLE; i++) { const t = i / TABLE, t2 = t * t, t3 = t2 * t, a = 2 * t3 - 3 * t2 + 1, b = (t3 - 2 * t2 + t) * L, c = 3 * t2 - 2 * t3, d = (t3 - t2) * L; P.push([a * x0 + b * ax + c * x1 + d * bx, a * z0 + b * az + c * z1 + d * bz]) }
     return P
   }
+  // where the reports put it at time T, or null: between the two around it, along the pavement (exact) or straight (quick)
+  const W = { x: 0, z: 0 }
+  function truth(m, T) { const K = m.K; for (let i = K.length - 1; i >= 0; i--) if (K[i].tc <= T) { const a = K[i], b = K[i + 1], f = b ? (T - a.tc) / (b.tc - a.tc) : 0; if (!b && T - a.tc > 4 && !a.still) return null; W.x = b ? a.x + (b.x - a.x) * f : a.x; W.z = b ? a.z + (b.z - a.z) * f : a.z; return W } return null }
+  function relocate(m, T) {
+    const K = m.K, i = K.findLastIndex((k) => k.tc <= T), a = K[Math.max(0, i)], b = K[i + 1]
+    const via = b && hyp(b.x - a.x, b.z - a.z) > 25 ? ground.route(a.x, a.z, b.x, b.z) : null, P = b ? [[a.x, a.z], ...(via || []), [b.x, b.z]] : null
+    if (!P) { m.x = a.x; m.z = a.z; m.dx = a.dx; m.dz = a.dz; m.v = 0 } else {
+      const S = table(P), L = S.at(-1), g = { P, S, L, i: 1 }, s = L * clamp((T - a.tc) / (b.tc - a.tc), 0, 1), p = point(g, s); m.x = p[0]; m.z = p[1]
+      const q = point(g, s + 6), l = hyp(q[0] - m.x, q[1] - m.z); if (l > 1) { m.dx = (q[0] - m.x) / l; m.dz = (q[1] - m.z) / l } else { m.dx = b.dx; m.dz = b.dz }
+      m.v = Math.min(L / (b.tc - a.tc), 15)
+    }
+    m.h = m.vh = 0; m.fresh = true
+  }
   function plan(m, T) {
+    if (m.jump) { m.jump = false; relocate(m, T) }
     const K = m.K; for (const k of K) if (k.tc <= T) k.done = true
     let j = K.findIndex((k) => k.tc > T + 0.4)
     while (j >= 0 && K[j].tc - T < (m.v > 15 ? 3 : 1.2) && K[j + 1] && !K[j].still) { K[j].done = true; j++ } // a sliver of a leg: aim for the one after
@@ -122,7 +146,9 @@ export function createMotion(ground) {
       if (bx * cx + bz * cz < 0.2) { bx = cx; bz = cz }
       P = curve(m.x, m.z, m.dx, m.dz, k.x, k.z, bx, bz)
     }
-    const S = table(P), L = S.at(-1), vmax = slow ? Math.max(m.v, k.v, 7) + 3 : Math.max(m.v, k.v) * 1.2 + 4
+    const S = table(P), L = S.at(-1), vmax = slow ? clamp(Math.max(m.v, k.v, 6) * 1.5, 9, 17) : Math.max(m.v, k.v) * 1.2 + 4
+    // On the ground and far behind after a gap in the reports: don't crawl after them through everyone else; fade out here and in where it really is
+    if (k.g && m.h === 0 && L - vmax * D > 40) { m.jump = true; m.leg = { ...hold(m, T, k, 2), D: FADE, fade: true }; return }
     if (L / D > vmax) D = L / vmax // fell behind: catch up at a believable speed instead of leaping
     if (!slow && !k.still) { // times are only good to a second or two: spend that slack on changing speed evenly, and never harder than an airliner can
       D = clamp(2 * L / (m.v + k.v), Math.max(1, D - 1.5), D + 1.5)
@@ -162,6 +188,10 @@ export function createMotion(ground) {
       const gap = T - k.tc; if (gap > 0 && k.v > 0 && gap < 20) { m.x += k.dx * k.v * gap; m.z += k.dz * k.v * gap }
     }
     for (let n = 0; n < 4 && (!m.leg || T >= m.leg.t0 + m.leg.D); n++) { if (m.leg) pose(m, m.leg.t0 + m.leg.D); plan(m, m.leg ? m.leg.t0 + m.leg.D : T) }
+    // lost: it was taxiing when we last heard of it, a while ago. It isn't there any more, so don't leave it standing in others' way
+    const z = m.K.at(-1), lost = z.g && !z.still && m.h === 0 && T - z.tc > 12
+    m.vis = clamp(m.vis + (m.jump || lost ? -dt : dt) / FADE, 0, 1); m.lost = lost
+    if (m.rate < 1 || m.want < 1) { m.rate += (m.want - m.rate) * (1 - Math.exp(-dt / 1.4)); if (m.leg && !m.leg.fade) m.leg.t0 += dt * (1 - m.rate) } // held back: the leg takes longer
     pose(m, T)
     // on final: height from the glide path (a function of place, so as smooth as the plane's progress), faded in and out
     const app = m.app && m.app.n > 1 ? m.app : null
@@ -192,5 +222,20 @@ export function createMotion(ground) {
     if (l > 0.2) { m.dx = (b[0] - ax) / l; m.dz = (b[1] - az) / l }
     const p = point(g, s); m.x = p[0]; m.z = p[1]
   }
-  return { create, report, step, base: () => base }
+  /** Keeps taxiing planes from being drawn into one another: a plane holds back behind one ahead that it isn't really that close to. list: [{ m, L }]. */
+  function space(list) {
+    for (const p of list) p.m.want = 1
+    for (const p of list) {
+      const m = p.m; if (!m.live || m.h > 0 || m.v > 22 || !m.leg || m.leg.hold) continue
+      for (const q of list) {
+        const o = q.m; if (o === m || !o.live || o.h > 0 || o.jump || o.lost) continue
+        const ex = o.x - m.x, ez = o.z - m.z, along = ex * m.dx + ez * m.dz, need = (p.L + q.L) / 2 + 6
+        if (along < 0 || along > need + 30 || Math.abs(ex * m.dz - ez * m.dx) > 16) continue
+        let a = truth(m, m.T); if (!a) continue
+        const ax = a.x, az = a.z; a = truth(o, o.T); if (a && hyp(a.x - ax, a.z - az) < hyp(ex, ez) + 8) continue // they really are this close
+        m.want = Math.min(m.want, ss(along - need, 0, 30))
+      }
+    }
+  }
+  return { create, report, step, space, base: () => base }
 }
