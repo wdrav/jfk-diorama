@@ -1,7 +1,7 @@
 // JFK Terminal 1 (opened 1998, Bodouva + Associates), simplified. See t1.spec.md for sources, measurements and estimates.
 // Origin = ground level at O = scene coords [-1134, -152] (vertex mean of the 134-vertex OSM ring "Terminal 1"). +x east, +z south, +y up.
 // Plan from OSM: a big head house (vaulted glass hall, NE) + a ~220 m long pier running SW + a small NW stub; plus the thin annex "Terminal 1" way (29 vertices).
-import { placed, face, box, cap, extrudeRing, ringOut, ringArea, scanX, UP } from './kit.js'
+import { placed, face, box, cap, earClip, extrudeRing, ringOut, ringArea, scanX, UP } from './kit.js'
 
 export const ORIGIN = [-1134, -152]
 
@@ -42,13 +42,19 @@ function vault(b, poly, swap, n, yEdge, yCrown, opt = {}) {
   const P = ([x, z]) => (swap ? (x + z) : (x - z)) * R2, Q = ([x, z]) => (swap ? (x - z) : (x + z)) * R2
   const inv = (p, q) => swap ? [(q + p) * R2, (p - q) * R2] : [(p + q) * R2, (q - p) * R2]
   const rr = poly.map((pt) => [Q(pt), P(pt)]) // [q, p] so that scanX(rr, p) gives the q-values
-  const ps = rr.map((r) => r[1]), p0 = Math.min(...ps), p1 = Math.max(...ps)
+  const ps = rr.map((r) => r[1]), pa = Math.min(...ps), pb = Math.max(...ps)
+  const longest = (p) => { const xs = scanX(rr, p); let m = 0; for (let i = 0; i + 1 < xs.length; i += 2) m = Math.max(m, xs[i + 1] - xs[i]); return m }
+  const samp = Array.from({ length: 80 }, (_, i) => pa + 0.01 + ((pb - pa - 0.02) * i) / 79), lens = samp.map(longest), lmax = Math.max(...lens)
+  const ok = samp.filter((_, i) => lens[i] >= (opt.thr ?? 0.5) * lmax) // vault only where the building is wide: gate fingers and tapering tips stay under the skirt
+  const p0 = Math.min(...ok), p1 = Math.max(...ok)
   const prof = (p) => { const v = (2 * (p - p0)) / (p1 - p0) - 1; return yEdge + (yCrown - yEdge) * (1 - v * v) }
   const S = []
   for (let k = 0; k <= n; k++) {
     const p = p0 + 0.01 + ((p1 - p0 - 0.02) * k) / n, xs = scanX(rr, p)
     if (xs.length < 2) { S.push(null); continue }
-    S.push({ p, y: prof(p), a: inv(p, xs[0] + 0.3), c: inv(p, xs[xs.length - 1] - 0.3) })
+    let bi = 0 // the longest inside interval: notches and gate fingers stay out of the vault (the skirt below follows the exact outline)
+    for (let i = 0; i + 1 < xs.length; i += 2) if (xs[i + 1] - xs[i] > xs[bi + 1] - xs[bi]) bi = i
+    S.push({ p, y: prof(p), a: inv(p, xs[bi] + (opt.inset ?? 0.6)), c: inv(p, xs[bi + 1] - (opt.inset ?? 0.6)) })
   }
   const cen = poly.reduce((s, q) => [s[0] + q[0] / poly.length, s[1] + q[1] / poly.length], [0, 0])
   const V = (pt, y) => [pt[0], y, pt[1]]
@@ -60,21 +66,28 @@ function vault(b, poly, swap, n, yEdge, yCrown, opt = {}) {
     f = f >= 0 ? 1 : -1; return [n[0] * f, 0, n[1] * f] }
   for (let k = 0; k < n; k++) {
     const A = S[k], B = S[k + 1]; if (!A || !B) continue
-    flat(b, [V(A.a, A.y), V(A.c, A.y), V(B.c, B.y), V(B.a, B.y)], opt.roof ?? 13, k % 2 ? 0.3 : 0.7)
+    { const sd = k % 2 ? 0.3 : 0.7; flat(b, [V(A.a, A.y), V(A.c, A.y), V(B.c, B.y)], opt.roof ?? 13, sd); flat(b, [V(A.a, A.y), V(B.c, B.y), V(B.a, B.y)], opt.roof ?? 13, sd) }
   }
   // walls: walk the outline of the slice end points (CCW from above) so every wall is wound outward by construction
-  const O = [], Y = []
-  for (let k = 0; k <= n; k++) if (S[k]) { O.push(S[k].a); Y.push(S[k].y) }
-  for (let k = n; k >= 0; k--) if (S[k]) { O.push(S[k].c); Y.push(S[k].y) }
-  const oc = ringArea(O) < 0 ? -1 : 1
+  const O = [], Y = [], KS = []
+  for (let k = 0; k <= n; k++) if (S[k]) { O.push(S[k].a); Y.push(S[k].y); KS.push(k) }
+  for (let k = n; k >= 0; k--) if (S[k]) { O.push(S[k].c); Y.push(S[k].y); KS.push(k) }
+  const ctr = (k) => [(S[k].a[0] + S[k].c[0]) / 2, (S[k].a[1] + S[k].c[1]) / 2]
+  const valid = KS.filter((k, i) => i < KS.length / 2)
   for (let i = 0; i < O.length; i++) {
-    const j = (i + 1) % O.length, a = O[i], c = O[j]; if (opt.open && i > n && i < O.length - 1) continue // pier: no wall across the junction with the head house
+    const j = (i + 1) % O.length, a = O[i], c = O[j]; if (opt.open && i > n && i < O.length - 1 && Math.abs(a[0] - a[1] - K) < 3 && Math.abs(c[0] - c[1] - K) < 3) continue // pier: no wall across the junction with the head house
     if (Math.hypot(c[0] - a[0], c[1] - a[1]) < 0.05) continue
     { // mullions every ~7 m along the wall, plus a spandrel plinth
       const L = Math.hypot(c[0] - a[0], c[1] - a[1]), m = Math.floor(L / 7)
       for (let q = 1; q <= m; q++) { const t = q / (m + 1), x = a[0] + (c[0] - a[0]) * t, z = a[1] + (c[1] - a[1]) * t, y = Y[i] + (Y[j] - Y[i]) * t; box(b, x - 0.3, 0, z - 0.3, x + 0.3, y, z + 0.3, 10) }
     }
-    flat(b, [V(a, 0), V(c, 0), V(c, Y[j]), V(a, Y[i])], (i === n || i === O.length - 1) ? (opt.side ?? 14) : 6, 0.5, [oc * (c[1] - a[1]), 0, -oc * (c[0] - a[0])])
+    // outward = away from the centre line of the neighbouring slices (robust when the outline of the slice ends zig-zags)
+    const ki = KS[i], kj = KS[j]
+    let M
+    if (ki !== kj) { const c1 = ctr(ki), c2 = ctr(kj); M = [(c1[0] + c2[0]) / 2, (c1[1] + c2[1]) / 2] }
+    else { const kk = valid.includes(ki + 1) ? ki + 1 : ki - 1; M = ctr(kk) }
+    const mid = [(a[0] + c[0]) / 2, (a[1] + c[1]) / 2]
+    flat(b, [V(a, 0), V(c, 0), V(c, Y[j]), V(a, Y[i])], (ki === kj) ? (opt.side ?? 14) : 6, 0.5, [mid[0] - M[0], 0, mid[1] - M[1]])
   }
   { // skylight strip along the crown (q direction), 2 slices wide
     const m = Math.floor(n / 2), A = S[m], B = S[m + 1]
@@ -87,12 +100,41 @@ function vault(b, poly, swap, n, yEdge, yCrown, opt = {}) {
   }
 }
 
+const H_SKIRT = 8 // exact OSM outline (gate fingers, notches) at this height; the vaults rise from it
+const BRIDGES = [[-1149.7, -188.6], [-1167, -35.8], [-1106.4, -104.7], [-1088.6, -113.3]] // jet-bridge roots that float 6-14 m off the OSM ring (data): bridged by gate pods
+
+// Exact-outline walls (glass, mullions every ~6 m) and a flat roof of a ring at height H. Edges that are internal cuts are not needed: the whole ring is done at once.
+function skirt(b, ring, H) {
+  const r = ringOut(ring)
+  for (let i = 0; i < r.length; i++) {
+    const a = r[i], c = r[(i + 1) % r.length], L = Math.hypot(c[0] - a[0], c[1] - a[1]); if (L < 0.05) continue
+    face(sh(b, 0.5), [[a[0], 0, a[1]], [c[0], 0, c[1]], [c[0], H, c[1]], [a[0], H, a[1]]], 6, [c[1] - a[1], 0, -(c[0] - a[0])])
+    const m = Math.floor(L / 6)
+    for (let q = 1; q <= m && L > 8; q++) { const t = q / (m + 1), n = [(c[1] - a[1]) / L * 0.12, (a[0] - c[0]) / L * 0.12], x = a[0] + (c[0] - a[0]) * t + n[0], z = a[1] + (c[1] - a[1]) * t + n[1]
+      face(b, [[x - (c[0] - a[0]) / L * 0.25, 0, z - (c[1] - a[1]) / L * 0.25], [x + (c[0] - a[0]) / L * 0.25, 0, z + (c[1] - a[1]) / L * 0.25], [x + (c[0] - a[0]) / L * 0.25, H, z + (c[1] - a[1]) / L * 0.25], [x - (c[0] - a[0]) / L * 0.25, H, z - (c[1] - a[1]) / L * 0.25]], 10, [n[0], 0, n[1]]) }
+  }
+  const s = r.filter((p, i) => { const a = r[(i + r.length - 1) % r.length], c = r[(i + 1) % r.length]; return Math.abs((p[0] - a[0]) * (c[1] - a[1]) - (p[1] - a[1]) * (c[0] - a[0])) > 0.05 })
+  for (const [i, j, k] of earClip(s)) face(sh(b, 0.45), [[s[i][0], H, s[i][1]], [s[j][0], H, s[j][1]], [s[k][0], H, s[k][1]]], 13, UP)
+}
+// a small gate pod joining the OSM wall to a jet-bridge root that the data leaves floating in the air
+function pod(b, root, ring) {
+  let best = null
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i], c = ring[(i + 1) % ring.length], dx = c[0] - a[0], dz = c[1] - a[1], u = Math.max(0, Math.min(1, ((root[0] - a[0]) * dx + (root[1] - a[1]) * dz) / (dx * dx + dz * dz || 1)))
+    const q = [a[0] + dx * u, a[1] + dz * u], d = Math.hypot(root[0] - q[0], root[1] - q[1]); if (!best || d < best.d) best = { d, q }
+  }
+  const dx = (root[0] - best.q[0]) / best.d, dz = (root[1] - best.q[1]) / best.d, nx = -dz * 3.5, nz = dx * 3.5
+  const e = [best.q[0] - dx * 1, best.q[1] - dz * 1] // starts 1 m inside the building
+  const P = [[e[0] + nx, e[1] + nz], [root[0] + nx + dx * 0.3, root[1] + nz + dz * 0.3], [root[0] - nx + dx * 0.3, root[1] - nz + dz * 0.3], [e[0] - nx, e[1] - nz]]
+  extrudeRing(b, P, 0, 7.5, 6, 13)
+}
+
 export default function build(b, opts = {}) {
   if (opts.at) b = placed(b, opts.at[0], opts.at[1], opts.yaw || 0)
   const skip = opts.skip || []
-  if (!skip.includes('head')) vault(b, HEAD, false, 14, H_EDGE, H_CROWN, { posts: true })
+  if (!skip.includes('skirt')) { skirt(b, RING, H_SKIRT); for (const r of BRIDGES) pod(b, L(r), RING) }
+  if (!skip.includes('head')) vault(b, HEAD, false, 14, H_EDGE, H_CROWN, { posts: true, thr: 0.4 })
   if (!skip.includes('pier')) vault(b, PIER, true, 6, H_PIER, H_PIER_C, { posts: true, open: true, side: 6 })
-  if (!skip.includes('stub')) extrudeRing(b, STUB, 0, 8, 14, 13)
   if (!skip.includes('annex')) {
     extrudeRing(b, ANN, 0, 7, 14, 13)
   }

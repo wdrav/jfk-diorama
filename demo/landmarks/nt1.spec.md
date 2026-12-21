@@ -35,3 +35,10 @@ Simplification: body end near vertex 0 is a chord up to ~15 m east of the ring's
 
 ## Reference photos (in /tmp/refs/nt1, not in repo)
 JFK Terminal One.jpg (CC0); New Terminal One (NTO) … 54742642851 / 54742871129 / 54742871154 (CC0); JFK Terminal One inside.jpg (CC BY 4.0).
+
+## Refinement (v2)
+- REPLACES fixed: the scene matches rings by vertex count and centroid of the 19 distinct vertices, `[[19, [-760, 1.1]]]` (was `[20, [-758.3, -3.4]]`, 4.8 m off the 3 m tolerance, so the plain OSM extrusion was still drawn under the module: that was the "flat pale slab").
+- Hall: ONE folded bowtie roof over the whole head house (no airside block, no flat canopy). 6 folds per long side: eave nodes alternate 13 / 21 m (opposite phase on the two sides, so the creases form an X), spine at 29 +- 1.5 m; triangular facets from a zipper triangulation of eave polyline vs spine; each facet in 4 solar rows (shade 0.22 / 0.78). Glazed strips (kind 6) along the spine and along the creases between the folds. Glass wall inset 3 m under the eaves (roof height sampled exactly), white fascia 1.1 m, soffit, eave columns, mullions every ~9 m.
+- Plan: the roof outline is the ring itself (P2-P1 and P7-P8 exact, west end bends at ring vertices 4/6, east end at vertex 0), inset 0.6 m. Max overshoot of any module vertex outside the OSM ring: 0.15 m (the 0.15 m proud ribbon windows of the concourse; deliberate). Fixed also the wing/tail junction (6.8 m outside the ring at vertices 9-11), solar-panel corners and pilotis at concave vertices.
+- Matched with the architect rendering: whole hall under one folded roof, X creases, glazed strips between folds, glass wall under overhanging eaves. Not matched: tree columns (interior, hidden), the grey airside block east of the hall (the gate wing stands there), the pink-lit clerestory is a plain kind-6 strip.
+- Total 3,082 triangles (budget 6,000); 0 degenerate, sameDirEdges 5, magenta 2 px in the side view.

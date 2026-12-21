@@ -1,7 +1,7 @@
 // New Terminal One (JFK), under construction, phase 1 due 2026. See nt1.spec.md for sources, measurements and estimates.
 // Origin = ground level at O = scene coords [-758, -3] (vertex mean of the OSM ring "New Terminal 1"). +x east, +z south, +y up.
 // To place in the scene without rotation: translate by ORIGIN (opts.at = ORIGIN), or build(placed(b, ...ORIGIN)).
-import { placed, face, box, cap, extrudeRing, ringOut, scanX, UP, away } from './kit.js'
+import { placed, face, box, cap, extrudeRing, ringOut, ringArea, scanX, UP, DOWN, away } from './kit.js'
 
 export const ORIGIN = [-758, -3]
 
@@ -11,28 +11,67 @@ const L = ([x, z]) => [x - ORIGIN[0], z - ORIGIN[1]]
 const RING = OSM.slice(0, 19).map(L)
 const [P0, P1, P2, , , , , P7, P8, , , , P12, P13, P14, P15, P16, P17, P18] = RING
 
-// ---- the three parts of the plan (all inside the ring, local metres)
-// BODY: head house + hall, a sheared quad in (s along the long axis NW->SE, t across NE(airside)->SW(landside)). Corners pulled slightly inside the ring.
-const C00 = P2, C10 = L([-687, -154]), C11 = L([-745, 20]), C01 = P7
-const S = (s, t) => [(1 - s) * (1 - t) * C00[0] + s * (1 - t) * C10[0] + s * t * C11[0] + (1 - s) * t * C01[0],
-  (1 - s) * (1 - t) * C00[1] + s * (1 - t) * C10[1] + s * t * C11[1] + (1 - s) * t * C01[1]]
+// ---- plan: HALL = one folded roof over the whole head house (ring-exact edges P2-P1 (airside), P7-P8 (landside); east end bends at P0, west end at P4/P6 so the roof never leaves the ring)
 // WING: low gate block on the east side of the body (ring vertices 18, 17 and the junction)
-const WING = [P0, P18, P17, L([-722, 52]), P8]
+const WING = [P0, P18, P17, RING[11], RING[10], RING[9], P8]
 // TAIL: the long south concourse (ring vertices 17..12)
-const TAIL = [P17, P16, P15, P14, P13, P12, L([-722, 52])]
+const TAIL = [P17, P16, P15, P14, P13, P12, RING[11]]
 
-const T_AIR = 0.3, T_HALL = 0.78 // airside block | great hall | landside canopy
-const H_AIR = 20, H_WING = 16, H_CAN = 11, H_TAIL = 18, PIL = 4
-const NF = 6 // saw-tooth folds along the hall
-const HALL_BASE = 17, HALL_BOW = 8, FOLD = 5 // roof height at the hall edge, extra at mid-hall (bow-tie), fold amplitude
+const P4 = RING[4], P6 = RING[6]
+const H_WING = 16, H_TAIL = 18, PIL = 4
+const NF = 6 // folds per long side
+const LO = 13, HI = 21, SPINE = 29, SP_AMP = 1.5 // eave heights (alternating) and ridge height of the bowtie roof
+const OVER = 3 // eave overhang beyond the glass wall (m)
+const INSET = 0.6 // keep the roof edge this far inside the OSM ring
 
-// roof height of the hall at (s,t): bow-tie profile across t, saw-tooth (triangle wave) along s
-const bow = (t) => { const u = (t - T_AIR) / (T_HALL - T_AIR); return HALL_BOW * (1 - Math.abs(2 * u - 1)) }
-const tooth = (s) => { const f = s * NF - Math.floor(s * NF - 1e-9); return FOLD * (1 - Math.abs(2 * (s >= 1 ? 1 : f) - 1)) }
-const hallY = (s, t) => HALL_BASE + bow(t) + tooth(s)
+const plen = (pts) => { const d = [0]; for (let i = 1; i < pts.length; i++) d.push(d[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])); return d.map((v) => v / d[d.length - 1]) }
+const Wp = [P2, P4, P6, P7], We = plen(Wp), Ep = [P1, P0, P8], Ee = plen(Ep)
+const PL = (pts, br, t) => { let i = 0; while (i < pts.length - 2 && t > br[i + 1]) i++; const u = (t - br[i]) / (br[i + 1] - br[i]); return [pts[i][0] + (pts[i + 1][0] - pts[i][0]) * u, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * u] }
+const S = (s, t) => { const w = PL(Wp, We, t), e = PL(Ep, Ee, t); return [w[0] + (e[0] - w[0]) * s, w[1] + (e[1] - w[1]) * s] }
 const P3 = ([x, z], y) => [x, y, z]
-const outN = ([a, c]) => [c[1] - a[1], 0, -(c[0] - a[0])] // outward normal of a CCW-from-above ring edge (see kit.extrudeRing)
 
+// polygon offset (miter) of a closed loop of [x,z]; d > 0 moves inwards
+function inset(poly, d) {
+  const area = ringArea(poly), sg = area > 0 ? 1 : -1, n = poly.length
+  return poly.map((p, i) => {
+    const a = poly[(i + n - 1) % n], c = poly[(i + 1) % n]
+    const nrm = (u, v) => { const dx = v[0] - u[0], dz = v[1] - u[1], l = Math.hypot(dx, dz) || 1; return [-dz / l * sg, dx / l * sg] }
+    const n1 = nrm(a, p), n2 = nrm(p, c), k = d / (1 + n1[0] * n2[0] + n1[1] * n2[1])
+    return [p[0] + (n1[0] + n2[0]) * k, p[1] + (n1[1] + n2[1]) * k]
+  })
+}
+
+// the roof: eave polylines on both long sides (alternating heights), a spine along the middle, triangular facets between them
+function roofNodes() {
+  const ySp = (j) => SPINE + (j % 2 ? SP_AMP : -SP_AMP)
+  const t4 = We[1], t6 = We[2], t0 = Ee[1]
+  // boundary loop in plan: spine W end, A-side west extra, A eave nodes, A east extra, spine E end, B corner ... B eave nodes ..., B west extra
+  const A = [], B = [], Sp = []
+  const eA = (i) => (i % 2 ? HI : LO), eB = (i) => (i % 2 ? LO : HI)
+  const yS0 = SPINE - SP_AMP, yS1 = SPINE - SP_AMP
+  A.push({ s: 0, p: S(0, t4), y: LO + (yS0 - LO) * (t4 / 0.5), ext: 1 })
+  for (let i = 0; i <= NF; i++) A.push({ s: i / NF, p: S(i / NF, 0), y: eA(i), eave: 1 })
+  A.push({ s: 1, p: S(1, t0), y: eA(NF) + (yS1 - eA(NF)) * (t0 / 0.5), ext: 1 })
+  B.push({ s: 0, p: S(0, t6), y: eB(0) + (yS0 - eB(0)) * ((1 - t6) / 0.5), ext: 1 })
+  for (let i = 0; i <= NF; i++) B.push({ s: i / NF, p: S(i / NF, 1), y: eB(i), eave: 1 })
+  Sp.push({ s: 0, p: S(0, 0.5), y: yS0, end: 1 })
+  for (let j = 0; j < NF; j++) Sp.push({ s: (j + 0.5) / NF, p: S((j + 0.5) / NF, 0.5), y: ySp(j) })
+  Sp.push({ s: 1, p: S(1, 0.5), y: yS1, end: 1 })
+  // inset the boundary nodes by INSET (spine ends are boundary nodes too)
+  const loop = [Sp[0], ...A, Sp[Sp.length - 1], ...[...B].reverse()]
+  const ins = inset(loop.map((n) => n.p), INSET)
+  loop.forEach((n, i) => { n.p = ins[i] })
+  return { A, B, Sp, loop }
+}
+// merge-triangulate the strip between an eave polyline E and the spine Sp: returns [{pts:[3 nodes], apex}]
+function zipper(E, Sp) {
+  const out = []; let i = 0, j = 0
+  while (i < E.length - 1 || j < Sp.length - 1) {
+    const ne = i < E.length - 1 ? E[i + 1].s : 9, ns = j < Sp.length - 1 ? Sp[j + 1].s : 9
+    if (ne <= ns) { out.push({ t: [E[i], E[i + 1], Sp[j]], apex: Sp[j] }); i++ } else { out.push({ t: [E[i], Sp[j + 1], Sp[j]], apex: E[i] }); j++ }
+  }
+  return out
+}
 const flat = (b, pts, kind, shade) => face({ tri: (a, c, d, k) => b.tri(a, c, d, k, shade), quad: (a, c, d, e, k) => b.quad(a, c, d, e, k, shade) }, pts, kind, UP)
 // facade bands on a ring: glass strips (kind 6) 0.15 m proud of the wall, split in bays
 function bands(b, ring, ys, kind = 6, minLen = 10, bay = 24) {
@@ -52,8 +91,8 @@ function bands(b, ring, ys, kind = 6, minLen = 10, bay = 24) {
 function solar(b, ring, y, z0, z1, inset, nz, kind = 13) {
   for (let i = 0; i < nz; i++) {
     const za = z0 + ((z1 - z0) * i) / nz, zb = za + ((z1 - z0) / nz) * 0.78, zm = (za + zb) / 2
-    const xs = scanX(ring, zm); if (xs.length < 2) continue
-    const xa = xs[0] + inset, xb = xs[xs.length - 1] - inset; if (xb - xa < 6) continue
+    const rows = [za, zm, zb].map((z) => scanX(ring, z)); if (rows.some((xs) => xs.length < 2)) continue
+    const xa = Math.max(...rows.map((xs) => xs[0])) + inset, xb = Math.min(...rows.map((xs) => xs[xs.length - 1])) - inset; if (xb - xa < 6) continue
     const sh = i % 2 ? 0.2 : 0.8
     flat(b, [[xa, y, za], [xb, y, za], [xb, y, zb], [xa, y, zb]], kind, sh)
   }
@@ -64,59 +103,70 @@ export default function build(b, opts = {}) {
   const skip = opts.skip || []
   const sh = (k, sd) => ({ tri: (a, c, d, kd) => b.tri(a, c, d, kd, sd), quad: (a, c, d, e, kd) => b.quad(a, c, d, e, kd, sd) })
 
-  // ---------------------------------------------------------------- great hall: glass walls under a saw-tooth folded roof (solar panels)
+  // ---------------------------------------------------------------- great hall: ONE folded bowtie roof (triangular facets, solar rows, glazed creases) over a glass wall
   if (!skip.includes('hall')) {
-    const NS = NF * 2, NT = 8
-    const Y = (s, t) => P3(S(s, t), hallY(s, t))
-    for (let i = 0; i < NS; i++) for (let j = 0; j < NT; j++) {
-      const t0 = T_AIR + ((T_HALL - T_AIR) * j) / NT, t1 = T_AIR + ((T_HALL - T_AIR) * (j + 1)) / NT
-      const s0 = i / NS, s1 = (i + 1) / NS
-      const up = (i % 2 ? 0.15 : 0.85) * (j % 2 ? 0.8 : 1) + (j % 2 ? 0.1 : 0) // alternating panel shade per fold face, solar-field rows
-      face(sh(b, up), [Y(s0, t0), Y(s1, t0), Y(s1, t1), Y(s0, t1)], 13, UP)
+    const { A, B, Sp, loop } = roofNodes()
+    const tris = [...zipper(A, Sp), ...zipper(B, Sp)]
+    const flatT = tris.map((f) => f.t.map((n) => [n.p[0], n.y, n.p[1]]))
+    // roof height at plan point (for wall tops and skylight ribbons)
+    const hAt = (x, z) => {
+      for (const [a, c, d] of flatT) {
+        const den = (c[2] - d[2]) * (a[0] - d[0]) + (d[0] - c[0]) * (a[2] - d[2]); if (Math.abs(den) < 1e-9) continue
+        const u = ((c[2] - d[2]) * (x - d[0]) + (d[0] - c[0]) * (z - d[2])) / den, v = ((d[2] - a[2]) * (x - d[0]) + (a[0] - d[0]) * (z - d[2])) / den
+        if (u >= -1e-6 && v >= -1e-6 && u + v <= 1 + 1e-6) return u * a[1] + v * c[1] + (1 - u - v) * d[1]
+      }
+      return null
     }
-    // skylight strip along each valley (the pink-lit folds of the rendering)
-    for (let k = 0; k <= NF; k++) {
-      const s = k / NF, ds = 0.012
-      for (const [a, c] of [[0, 3], [4, 7]]) {
-        const ta = T_AIR + ((T_HALL - T_AIR) * a) / NT + 0.01, tc = T_AIR + ((T_HALL - T_AIR) * (c + 1)) / NT - 0.01
-        const s0 = Math.max(0, s - ds), s1 = Math.min(1, s + ds)
-        flat(b, [P3(S(s0, ta), hallY(s0, ta) + 0.15), P3(S(s1, ta), hallY(s1, ta) + 0.15), P3(S(s1, tc), hallY(s1, tc) + 0.15), P3(S(s0, tc), hallY(s0, tc) + 0.15)], 6, 0.8)
+    const NR = 4 // solar rows per facet
+    tris.forEach((f, k) => {
+      const ap = f.apex, o = f.t.filter((n) => n !== ap), P = (n) => [n.p[0], n.y, n.p[1]]
+      const a = P(ap), c = P(o[0]), d = P(o[1]), at = (r, u) => [a[0] + (c[0] - a[0]) * r + (d[0] - c[0]) * r * u, a[1] + (c[1] - a[1]) * r + (d[1] - c[1]) * r * u, a[2] + (c[2] - a[2]) * r + (d[2] - c[2]) * r * u]
+      for (let r = 0; r < NR; r++) {
+        const r0 = r / NR, r1 = (r + 1) / NR, shd = ((r + k) % 2 ? 0.22 : 0.78) + (k % 3) * 0.03
+        if (r === 0) face(sh(b, shd), [a, at(r1, 0), at(r1, 1)], 13, UP)
+        else face(sh(b, shd), [at(r0, 0), at(r1, 0), at(r1, 1), at(r0, 1)], 13, UP)
+      }
+    })
+    // glazed strips: along the spine and along the creases from eave peaks to the spine (clerestory lights between the folds)
+    const ribbon = (p, q, w) => {
+      const dx = q[0] - p[0], dz = q[1] - p[1], l = Math.hypot(dx, dz) || 1, nx = -dz / l * w / 2, nz = dx / l * w / 2, M = Math.max(2, Math.round(l / 12))
+      for (let m = 0; m < M; m++) {
+        const u0 = m / M, u1 = (m + 1) / M, pt = (u, sg) => { const x = p[0] + dx * u + nx * sg, z = p[1] + dz * u + nz * sg; return [x, (hAt(x, z) ?? NaN) + 0.25, z] }
+        const q = [pt(u0, -1), pt(u1, -1), pt(u1, 1), pt(u0, 1)]
+        if (q.every((v) => v[1] === v[1])) face(sh(b, 0.85), q, 6, UP)
       }
     }
-    // glass walls on the four sides, up to the roof line; ridge piers on the two long sides
-    const wall = (pts) => { for (let i = 0; i < pts.length - 1; i++) { const a = pts[i], c = pts[i + 1]; face(sh(b, 0.5), [[a[0], 0, a[2]], [c[0], 0, c[2]], c, a], 6, (q) => [q[0] - hc[0], 0, q[2] - hc[1]]) } }
-    const hc = S(0.5, (T_AIR + T_HALL) / 2)
-    const long = (t) => Array.from({ length: NS * 2 + 1 }, (_, i) => Y(i / (NS * 2), t))
-    const along = (s) => Array.from({ length: NT + 1 }, (_, j) => Y(s, T_AIR + ((T_HALL - T_AIR) * j) / NT))
-    wall(long(T_AIR)); wall(long(T_HALL)); wall(along(0)); wall(along(1))
-    for (let k = 0; k <= NF; k++) for (const t of [T_AIR, T_HALL]) {
-      const [x, , z] = Y(k / NF, t); const y = hallY(k / NF, t)
-      box(b, x - 0.5, 0, z - 0.5, x + 0.5, y, z + 0.5, 10)
-      if (k < NF) { const [x2, , z2] = Y((k + 0.5) / NF, t); box(b, x2 - 0.35, 0, z2 - 0.35, x2 + 0.35, hallY((k + 0.5) / NF, t), z2 + 0.35, 10) }
-    }
-  }
+    for (let j = 1; j < Sp.length - 2; j++) ribbon(Sp[j].p, Sp[j + 1].p, 2.4)
+    for (const E of [A, B]) for (const f of zipper(E, Sp)) if (f.apex.eave) { const e = f.apex; for (const n of f.t) if (n !== e && !n.end) ribbon(e.p, n.p, 1.6) }
 
-  // ---------------------------------------------------------------- airside block (processing / security): grey cladding, glass bands, solar roof
-  if (!skip.includes('air')) {
-    const ring = [S(0, 0), S(1, 0), S(1, T_AIR), S(0, T_AIR)]
-    extrudeRing(b, ring, 0, H_AIR, 14, 13)
-    bands(b, ring, [[4, 8], [11, 15]], 6, 10, 30)
-    // roof solar arrays: tilted strips as flat panels in the ring's own frame (body is sheared, so use quads between S() points)
-    for (let i = 0; i < 6; i++) {
-      const s0 = 0.06 + i * 0.15, s1 = s0 + 0.11
-      flat(b, [P3(S(s0, 0.06), H_AIR + 0.2), P3(S(s1, 0.06), H_AIR + 0.2), P3(S(s1, 0.24), H_AIR + 0.2), P3(S(s0, 0.24), H_AIR + 0.2)], 13, i % 2 ? 0.15 : 0.85)
+    // glass wall: inset OVER from the roof edge, topped by the roof surface; white fascia on the roof edge; mullions and eave columns
+    const wallLoop = inset(loop.map((n) => n.p), OVER)
+    const sg = ringArea(wallLoop) > 0 ? 1 : -1
+    for (let i = 0; i < wallLoop.length; i++) {
+      const a = wallLoop[i], c = wallLoop[(i + 1) % wallLoop.length], dx = c[0] - a[0], dz = c[1] - a[1], len = Math.hypot(dx, dz)
+      if (len < 0.5) continue
+      const out = [dz * sg, 0, -dx * sg], on = [out[0] / len * 0.12, 0, out[2] / len * 0.12]
+      const M = Math.max(1, Math.round(len / 9))
+      const top = (u) => (hAt(a[0] + dx * u, a[1] + dz * u) ?? 18) - 0.4
+      const SUB = 6
+      for (let m = 0; m < M * SUB; m++) {
+        const u0 = m / (M * SUB), u1 = (m + 1) / (M * SUB), p = (u, y) => [a[0] + dx * u, y, a[1] + dz * u]
+        face(sh(b, m % (2 * SUB) < SUB ? 0.4 : 0.6), [p(u0, 0), p(u1, 0), p(u1, top(u1)), p(u0, top(u0))], 6, out)
+      }
+      for (let m = 0; m <= M; m++) { // mullions: thin proud strips
+        const u = m / M, w = 0.35 / len, ua = Math.max(0, u - w), ub = Math.min(1, u + w), p = (uu, y) => [a[0] + dx * uu + on[0], y, a[1] + dz * uu + on[2]]
+        face(b, [p(ua, 0), p(ub, 0), p(ub, top(ub)), p(ua, top(ua))], 10, out)
+      }
     }
-  }
-
-  // ---------------------------------------------------------------- landside canopy (departures roadway front): flat translucent roof with skylight strips
-  if (!skip.includes('canopy')) {
-    const ring = [S(0, T_HALL), S(1, T_HALL), S(1, 1), S(0, 1)]
-    extrudeRing(b, ring, 0, H_CAN, 6, 13)
-    for (let i = 0; i < 4; i++) {
-      const s0 = 0.05 + i * 0.24, s1 = s0 + 0.18
-      flat(b, [P3(S(s0, 0.84), H_CAN + 0.25), P3(S(s1, 0.84), H_CAN + 0.25), P3(S(s1, 0.94), H_CAN + 0.25), P3(S(s0, 0.94), H_CAN + 0.25)], 6, 0.7)
+    // fascia + eave columns
+    for (let i = 0; i < loop.length; i++) {
+      const a = loop[i], c = loop[(i + 1) % loop.length], dx = c.p[0] - a.p[0], dz = c.p[1] - a.p[1], out = [dz * sg, 0, -dx * sg]
+      face(b, [[a.p[0], a.y - 1.1, a.p[1]], [c.p[0], c.y - 1.1, c.p[1]], [c.p[0], c.y, c.p[1]], [a.p[0], a.y, a.p[1]]], 10, out)
+      const wa = wallLoop[i], wc = wallLoop[(i + 1) % wallLoop.length], ya = (hAt(wa[0], wa[1]) ?? a.y) - 0.4, yc = (hAt(wc[0], wc[1]) ?? c.y) - 0.4
+      face(b, [[a.p[0], a.y - 1.1, a.p[1]], [c.p[0], c.y - 1.1, c.p[1]], [wc[0], yc, wc[1]], [wa[0], ya, wa[1]]], 10, DOWN) // soffit under the overhang
+      if (a.eave && c.eave) { const x = (a.p[0] + c.p[0]) / 2, z = (a.p[1] + c.p[1]) / 2, y = (a.y + c.y) / 2 - 1.1; box(b, x - 0.4, 0, z - 0.4, x + 0.4, y, z + 0.4, 10) }
+      if (a.eave) box(b, a.p[0] - 0.45, 0, a.p[1] - 0.45, a.p[0] + 0.45, a.y - 1.1, a.p[1] + 0.45, 10)
     }
-    for (let i = 0; i <= 8; i++) { const [x, z] = S(i / 8, 0.985); box(b, x - 0.4, 0, z - 0.4, x + 0.4, H_CAN, z + 0.4, 10) }
   }
 
   // ---------------------------------------------------------------- east gate wing
@@ -142,7 +192,14 @@ export default function build(b, opts = {}) {
           face(b, [p(0.1, 8), p(0.9, 8), p(0.9, 13), p(0.1, 13)], 6, m)
         }
       }
-      if (len > 8) { const nn = Math.max(1, Math.round(len / 15)); for (let k = 0; k <= nn; k++) { const x = a[0] + dx * k / nn, z = a[1] + dz * k / nn; box(b, x - 0.6, 0, z - 0.6, x + 0.6, PIL, z + 0.6, 1) } }
+      if (len > 8) { // pilotis, pulled 0.8 m inwards (miter at the vertex so concave corners stay inside the ring)
+        const q = r[(i + r.length - 1) % r.length], l0 = Math.hypot(a[0] - q[0], a[1] - q[1]) || 1, n0 = [-(a[1] - q[1]) / l0, (a[0] - q[0]) / l0], n1 = [-dz / len, dx / len]
+        const nn = Math.max(1, Math.round(len / 15)); for (let k = 0; k < nn; k++) {
+          const px = a[0] + dx * k / nn, pz = a[1] + dz * k / nn
+          const m = k ? n1 : [(n0[0] + n1[0]) / (1 + n0[0] * n1[0] + n0[1] * n1[1]), (n0[1] + n1[1]) / (1 + n0[0] * n1[0] + n0[1] * n1[1])]
+          const x = px + m[0] * 0.9, z = pz + m[1] * 0.9; box(b, x - 0.6, 0, z - 0.6, x + 0.6, PIL, z + 0.6, 1)
+        }
+      }
     }
     // underside + roof
     cap(b, r, H_TAIL, 13, true); cap(b, r, PIL, 1, false)
@@ -162,7 +219,7 @@ export default function build(b, opts = {}) {
   }
 }
 
-// OSM ring replaced by this module ([vertex count, centroid] in scene metres: vertex mean of the 20-vertex closed ring)
-export const REPLACES = [[20, [-758.3, -3.4]]]
+// OSM ring replaced by this module ([vertex count, centroid] in scene metres: vertex mean of the 19 distinct vertices: main.js drops the closing duplicate before matching)
+export const REPLACES = [[19, [-760, 1.1]]]
 export const SOURCES = [{ file: 'jfk_airport.json', index: 14252, k: 'terminal', n: 'New Terminal 1', vertices: 20 }]
 export const PRISMS = () => [[OSM.slice(0, 19).map(([x, z]) => [x, z]), 21]]
