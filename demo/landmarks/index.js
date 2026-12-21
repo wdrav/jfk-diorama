@@ -24,3 +24,10 @@ export function activeLandmarks(query) {
   const want = new Set(v.split(','))
   return Object.entries(LANDMARKS).filter(([n]) => want.has(n))
 }
+
+// Where a terminal's name sign floats when the footprint centre isn't a good spot (T4's centre is in the apron between its two
+// concourses): name -> () => [x, z, topHeight] in scene coordinates. main.js uses these only while the landmark set is on.
+const mid = (r) => [r.reduce((s, p) => s + p[0], 0) / r.length, r.reduce((s, p) => s + p[1], 0) / r.length]
+export const SIGNS = {
+  'Terminal 4': () => { const [r, h] = t4.PRISMS()[1]; return [...mid(r), h] }, // the headhouse hall rectangle
+}

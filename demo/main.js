@@ -10,7 +10,7 @@ import { createGround } from './ground.js'
 import { buildOverpasses } from './overpass.js'
 import { paintRoads, paintRunway, paintTaxiways, paintTaxiOverpasses, mergeRunways } from './markings.js'
 import { createMiniMap, distanceKm } from './minimap.js'
-import { activeLandmarks, placedShaded } from './landmarks/index.js'
+import { activeLandmarks, placedShaded, SIGNS } from './landmarks/index.js'
 
 THREE.ColorManagement.enabled = false // author colours = screen colours (it's a style demo)
 const $ = (s) => document.querySelector(s)
@@ -938,7 +938,8 @@ const terminalSigns = (() => {
     if (!inside([cx, cz], ring)) [cx, cz] = ring.reduce((b, p) => (Math.hypot(p[0] - cx, p[1] - cz) < Math.hypot(b[0] - cx, b[1] - cz) ? p : b)) // L-shapes
     const el = document.createElement('div'); el.className = 'tlbl'
     el.innerHTML = c[0] + (c[1] ? `<small>${c[1]}</small>` : ''); holder.appendChild(el)
-    return { el, pos: new THREE.Vector3(cx, Math.max(h || 0, 12) + 18, cz) }
+    const sg = params.get('lm') === 'off' ? null : SIGNS[c[0]]?.() // a landmark may know a better spot than the footprint centre
+    return { el, pos: sg ? new THREE.Vector3(sg[0], sg[2] + 14, sg[1]) : new THREE.Vector3(cx, Math.max(h || 0, 12) + 18, cz) }
   })
 })()
 
