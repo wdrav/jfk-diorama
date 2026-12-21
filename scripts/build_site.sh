@@ -7,7 +7,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 rm -rf dist && mkdir -p dist
-rsync -a --exclude ol --exclude '.DS_Store' demo/ dist/
+rsync -a --exclude ol --exclude '.DS_Store' --exclude '*.spec.md' demo/ dist/
 
 OL=vendor/open-liveries
 mkdir -p dist/ol/examples/svg-viewer

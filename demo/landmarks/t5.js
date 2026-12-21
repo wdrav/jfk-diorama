@@ -19,10 +19,13 @@ const ARM = slice(43, 64), SPUR = slice(66, 77)
 // the main body without the arm and the spur (they are cut off along the chords 43->64 and 66->77); two vertices at the pier root are snapped to x = 280
 const SNAP = new Map([[95, [280, -515.7]], [111, [280, -487.1]]]), DROP = new Set([96, 112])
 const MAIN = [...slice(0, 43), ...slice(64, 66), ...slice(77, 133)].filter((v) => !DROP.has(v.i)).map((v) => (SNAP.has(v.i) ? { p: SNAP.get(v.i), i: v.i } : v))
-const XPIER = 280
+const XPIER = 280, XANNEX = 432, XEND = 501.5 // pier root, joint between the pier and the T5i annex (gates 25-30, an estimate), pier tip
+const PIER_N = [[280, -515.7], [323.5, -515.1], [364.8, -514.7], [406.4, -514.3], [447.6, -513.9], [501.5, -513.4]]
+const PIER_S = [[280, -487.1], [290.5, -487], [335.4, -486.5], [377.2, -486], [417.6, -485.6], [463.2, -485], [501.5, -484.6]]
+const interp = (t, x) => { for (let i = 0; i + 1 < t.length; i++) if (x <= t[i + 1][0]) return t[i][1] + (t[i + 1][1] - t[i][1]) * Math.max(0, (x - t[i][0]) / (t[i + 1][0] - t[i][0])); return t.at(-1)[1] }
 
 // ---- heights in metres (estimates, see spec)
-const H_HEAD = 18, H_EAVE = 14.2, H_WEDGE = 14, H_PIER = 11, H_ARM = 9.5, H_SPUR = 8
+const H_HEAD = 18, H_EAVE = 14.2, H_WEDGE = 14.2, H_TOP = 14.2, H_WALL = 11.5, H_PIER = 11.5, H_ANNEX = 13.2, H_ARM = 9.5, H_SPUR = 8
 const H_GARAGE = 21.6, GARAGE_LEVEL = 3.6, DECK = 8.6, CANOPY = 12.6
 
 const O = ORIGIN
@@ -105,42 +108,97 @@ export default function build(b, opts = {}) {
     }
   }
 
-  // ------------------------------------------------------------------ the main body (wedge concourse + east pier + landside headhouse), one polygon
-  const ring = orient(MAIN)
+  // ------------------------------------------------------------------ the main body (wedge concourse + east pier + T5i annex + landside headhouse), one polygon
+  const quadUp = (q, kind, sh) => { // wind a (near-)horizontal quad so that its normal points up
+    const ux = q[2][0] - q[0][0], uz = q[2][2] - q[0][2], vx = q[3][0] - q[1][0], vz = q[3][2] - q[1][2]
+    uz * vx - ux * vz >= 0 ? b.quad(q[0], q[1], q[2], q[3], kind, sh) : b.quad(q[3], q[2], q[1], q[0], kind, sh)
+  }
+  const ring0 = orient(MAIN)
+  const ring = [] // split the pier edges that cross the annex joint
+  for (let k = 0; k < ring0.length; k++) {
+    const a = ring0[k], c = ring0[(k + 1) % ring0.length]; ring.push(a)
+    if (a.p[0] >= XPIER && c.p[0] >= XPIER && (a.p[0] - XANNEX) * (c.p[0] - XANNEX) < 0) { const t = (XANNEX - a.p[0]) / (c.p[0] - a.p[0]); ring.push({ p: [XANNEX, a.p[1] + t * (c.p[1] - a.p[1])], i: -1 }) }
+  }
   const pts = ring.map((v) => v.p)
   const isHead = (v) => v.i <= 19 || (v.i >= 27 && v.i <= 37)
   const edgeClass = (a, c) => {
     if ((a.i === 64 && c.i === 43) || (a.i === 43 && c.i === 64)) return 'chordArm'
     if ((a.i === 66 && c.i === 77) || (a.i === 77 && c.i === 66)) return 'chordSpur'
+    if (a.p[0] >= XANNEX - 0.01 && c.p[0] >= XANNEX - 0.01) return 'annex'
     if (a.p[0] >= XPIER - 0.01 && c.p[0] >= XPIER - 0.01) return 'pier'
     // landside arc: consecutive original indices within the headhouse run
     const d = Math.abs(a.i - c.i)
     if (isHead(a) && isHead(c) && d === 1) return 'head'
     return 'wedge'
   }
+  const airSegs = [] // the low airside edges of the wedge (the roof rises away from them)
   for (let k = 0; k < ring.length; k++) {
     const a = ring[k], c = ring[(k + 1) % ring.length], cls = edgeClass(a, c)
     if (cls === 'head' && !skip.includes('head')) wallRun(a.p, c.p, 0, H_HEAD, 1.1, 1.6, 5.2)
+    else if (cls === 'annex' && !skip.includes('pier')) wallRun(a.p, c.p, 0, H_ANNEX, 4.6, 1.3, 5)
     else if (cls === 'pier' && !skip.includes('pier')) wallRun(a.p, c.p, 0, H_PIER, 4.2, 1.3, 6)
-    else if (cls === 'wedge' && !skip.includes('wedge')) wallRun(a.p, c.p, 0, H_WEDGE, 4.6, 1.5, 6)
-    else if (cls === 'chordArm') solidRun(a.p, c.p, H_ARM, H_WEDGE, 1)
-    else if (cls === 'chordSpur') solidRun(a.p, c.p, H_SPUR, H_WEDGE, 1)
+    else if (cls === 'wedge' && !skip.includes('wedge')) wallRun(a.p, c.p, 0, H_WALL, 4.4, 1.4, 6)
+    else if (cls === 'chordArm') solidRun(a.p, c.p, H_ARM, H_WALL, 1)
+    else if (cls === 'chordSpur') solidRun(a.p, c.p, H_SPUR, H_WALL, 1)
+    if (cls === 'wedge' || cls.startsWith('chord')) airSegs.push([a.p, c.p])
   }
+  const dAir = (x, z) => {
+    let m = 1e9
+    for (const [a, c] of airSegs) {
+      const dx = c[0] - a[0], dz = c[1] - a[1]; let u = ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz); u = Math.max(0, Math.min(1, u))
+      m = Math.min(m, Math.hypot(x - a[0] - u * dx, z - a[1] - u * dz))
+    }
+    return m
+  }
+  // the wedge roof is a swept surface: low at the airside edges (the gate fronts), rising gently toward the landside entry hall
+  const hAt = (x, z) => { const t = Math.min(1, dAir(x, z) / 55); return H_WALL + (H_TOP - H_WALL) * t * t * (3 - 2 * t) }
 
-  // wedge roof (x <= 280) at H_WEDGE and pier roof (x >= 280) at H_PIER, with a glazed step between them
   const west = clipX(pts, XPIER, 'le'), east = clipX(pts, XPIER, 'ge')
+  const zN = (x) => interp(PIER_N, x), zS = (x) => interp(PIER_S, x)
   if (!skip.includes('roof')) {
-    capRing(west, H_WEDGE, 13)
+    capRing(west, H_WALL, 13)
     capRing(east, H_PIER, 13)
-    roofBands(west, H_WEDGE + 0.06, 13)
-    for (let x = XPIER + 4, k = 0; x + 16 < 500; x += 16, k++) { // pier: bands across its width
-      const sh = k % 2 ? 0.2 : 0.8, y = H_PIER + 0.06
-      b.quad(R([x, -514.0], y), R([x, -486.2], y), R([x + 16, -486.2], y), R([x + 16, -514.0], y), 13, sh)
+    // pale swept roof surface: rows of faceted cells, alternate rows a touch lighter / darker (standing-seam rhythm)
+    const rowD = 7, colW = 14, zs = west.map((p) => p[1]), zmin = Math.min(...zs), zmax = Math.max(...zs)
+    let kr = 0
+    for (let z = zmin; z + rowD <= zmax + 0.01; z += rowD, kr++) {
+      const x0 = scanX(west, z + 0.4), x1 = scanX(west, z + rowD - 0.4)
+      if (x0.length !== x1.length || x0.length % 2) continue
+      for (let j = 0; j < x0.length; j += 2) {
+        const w = Math.min(x0[j + 1] - x0[j], x1[j + 1] - x1[j]); if (w < 3) continue
+        const n = Math.max(1, Math.ceil(w / colW)), za = z + 0.4, zb = z + rowD - 0.4
+        const xa0 = x0[j] + 0.3, xb0 = x0[j + 1] - 0.3, xa1 = x1[j] + 0.3, xb1 = x1[j + 1] - 0.3
+        const L = (a, c, u) => a + (c - a) * u
+        for (let c = 0; c < n; c++) {
+          const u0 = c / n, u1 = (c + 1) / n
+          const P = [[L(xa0, xb0, u0), za], [L(xa0, xb0, u1), za], [L(xa1, xb1, u1), zb], [L(xa1, xb1, u0), zb]]
+          quadUp(P.map(([x, zz]) => R([x, zz], hAt(x, zz) + 0.05)), 13, (kr + c) % 2 ? 0.38 : 0.62)
+        }
+      }
     }
   }
-  { // clerestory step at the pier root
-    const z0 = -515.7, z1 = -487.1
-    face(b, [R([XPIER, z0], H_PIER), R([XPIER, z1], H_PIER), R([XPIER, z1], H_WEDGE), R([XPIER, z0], H_WEDGE)], 6, [1, 0, 0])
+
+  // east pier (gabled, a ridge skylight) and the T5i annex (own, taller block with its own ridge); both sit inside the OSM ring
+  if (!skip.includes('pier') && !skip.includes('roof')) {
+    const bays = []
+    for (let x = XPIER; x < XEND - 0.5; ) { const nx = x < XANNEX - 0.5 ? Math.min(XANNEX, x + 17.5) : Math.min(XEND, x + 14.2); bays.push([x, nx]); x = nx }
+    bays.forEach(([xa, xb], k) => {
+      const annex = xa >= XANNEX - 0.5, hw = annex ? H_ANNEX : H_PIER, hr = hw + (annex ? 1.6 : 1.2), rw = 2.2
+      const za = zN(xa), zb = zN(xb), sa = zS(xa), sb = zS(xb), ma = (za + sa) / 2, mb = (zb + sb) / 2
+      const sh = k % 2 ? 0.4 : 0.6
+      const e = 0.05
+      quadUp([R([xa, za], hw + e), R([xb, zb], hw + e), R([xb, mb - rw], hr + e), R([xa, ma - rw], hr + e)], 13, sh)
+      quadUp([R([xa, sa], hw + e), R([xb, sb], hw + e), R([xb, mb + rw], hr + e), R([xa, ma + rw], hr + e)], 13, sh)
+      quadUp([R([xa, ma - rw], hr + e), R([xb, mb - rw], hr + e), R([xb, mb + rw], hr + e), R([xa, ma + rw], hr + e)], k % 3 === 1 || annex ? 6 : 13, 0.5)
+    })
+    // gable end of the pier tip
+    for (const [x, sgn] of [[XEND, 1]]) {
+      const m = (zN(x) + zS(x)) / 2, hw = H_ANNEX, hr = hw + 1.6, rw = 2.2
+      face(b, [R([x, zN(x)], hw), R([x, zS(x)], hw), R([x, m + rw], hr), R([x, m - rw], hr)], 6, [sgn, 0, 0])
+    }
+    // joint between pier and annex: the taller annex shows a glazed west face above the pier roof
+    { const x = XANNEX, hw = H_ANNEX, hr = hw + 1.6, m = (zN(x) + zS(x)) / 2, rw = 2.2
+      face(b, [R([x, zN(x)], H_PIER), R([x, zN(x)], hw), R([x, m - rw], hr), R([x, m + rw], hr), R([x, zS(x)], hw), R([x, zS(x)], H_PIER)], 6, [-1, 0, 0]) }
   }
 
   // ------------------------------------------------------------------ headhouse roof: a curved eave band along the landside arc (the 'entry hall', with its roof lifted to the glass wall)
@@ -165,26 +223,42 @@ export default function build(b, opts = {}) {
         const s0 = strip[i], s1 = strip[i === 0 ? 1 : i - 1]
         const out = [s0.p[0] - s1.p[0], 0, s0.p[1] - s1.p[1]]
         const q = (t, h) => R([s0.p[0] + s0.d[0] * s0.D * t, s0.p[1] + s0.d[1] * s0.D * t], h)
-        for (let j = 0; j < prof.length - 1; j++) face(b, [q(prof[j][0], H_WEDGE), q(prof[j][0], prof[j][1]), q(prof[j + 1][0], prof[j + 1][1]), q(prof[j + 1][0], H_WEDGE)], 1, out)
+        for (let j = 0; j < prof.length - 1; j++) face(b, [q(prof[j][0], H_EAVE - 3), q(prof[j][0], prof[j][1]), q(prof[j + 1][0], prof[j + 1][1]), q(prof[j + 1][0], H_EAVE - 3)], 1, out)
+      }
+      // curb canopy: a thin cantilevered slab out over the kerb (the one deliberate step outside the OSM ring), 8 m deep at 7.4 m
+      if (!skip.includes('canopy')) {
+        const W = 8, y = 7.4, o = arc.map((p, i) => { const s = strip[i]; return [p[0] - s.d[0] * W, p[1] - s.d[1] * W] })
+        for (let i = 0; i < arc.length - 1; i++) {
+          const a = arc[i], c = arc[i + 1], oa = o[i], oc = o[i + 1]
+          quadUp([R(a, y + 0.5), R(c, y + 0.5), R(oc, y + 0.5), R(oa, y + 0.5)], 13, 0.55)
+          face(b, [R(a, y), R(oa, y), R(oc, y), R(c, y)], 1, DOWN)
+          face(b, [R(oa, y), R(oa, y + 0.5), R(oc, y + 0.5), R(oc, y)], 1, [oa[0] - a[0], 0, oa[1] - a[1]])
+        }
       }
     }
   }
 
-  // ------------------------------------------------------------------ roof furniture on the wedge: a long central skylight spine and a few plant boxes
+  // ------------------------------------------------------------------ roof furniture on the wedge: solar fields (darker panel fields), rows of skylights, a few plant boxes
   if (!skip.includes('roof')) {
-    const ax = [[170, -470], [276, -503]], aw = 5
-    for (const off of [-9, 9]) {
-      const dx = ax[1][0] - ax[0][0], dz = ax[1][1] - ax[0][1], L = Math.hypot(dx, dz), nx = -dz / L, nz = dx / L
-      const A = (t, w) => [ax[0][0] + dx * t + nx * (off + w), ax[0][1] + dz * t + nz * (off + w)]
-      const y = H_WEDGE + 0.25
-      face(b, [R(A(0, -aw / 2), y), R(A(1, -aw / 2), y), R(A(1, aw / 2), y), R(A(0, aw / 2), y)], 6, UP)
-      for (const w of [-aw / 2, aw / 2]) face(b, [R(A(0, w), H_WEDGE), R(A(1, w), H_WEDGE), R(A(1, w), y), R(A(0, w), y)], 10, [nx * Math.sign(w), 0, nz * Math.sign(w)])
+    const inW = (x, z) => inRing(west, x, z) && !inRing(armRing, x, z)
+    const armRing = ARM.map((v) => v.p)
+    const flat = (x0, z0, x1, z1, off, kind, sh) => quadUp([[x0, z0], [x1, z0], [x1, z1], [x0, z1]].map(([x, z]) => R([x, z], hAt(x, z) + off)), kind, sh)
+    // solar fields: 26 x 12 m, on a loose grid in the middle of the wedge
+    let nf = 0
+    for (let x = 140; x <= 262; x += 31) for (let z = -660; z <= -360; z += 21) {
+      const ok = [[0, 0], [26, 0], [26, 12], [0, 12]].every(([dx, dz]) => inW(x + dx, z + dz) && dAir(x + dx, z + dz) > 10)
+      if (!ok || (Math.round(x / 31) * 3 + Math.round(z / 21)) % 3 === 0 || nf > 40) continue
+      flat(x, z, x + 26, z + 12, 0.45, 12, 0.3); nf++
+    }
+    // skylights: short rows of glass lights between the solar fields
+    for (const [x, z] of [[165, -440], [205, -420], [175, -560], [215, -540], [150, -610], [235, -470], [190, -490], [225, -590], [120, -480]]) {
+      for (let k = 0; k < 4; k++) {
+        const x0 = x + k * 8, ok = [[0, 0], [5, 0], [5, 2.2], [0, 2.2]].every(([dx, dz]) => inW(x0 + dx, z + dz) && dAir(x0 + dx, z + dz) > 12)
+        if (ok) flat(x0, z, x0 + 5, z + 2.2, 0.6, 6, 0.5)
+      }
     }
     const n = [[200, -560], [215, -450], [250, -470], [130, -600], [165, -520], [100, -650]]
-    for (const [x, z] of n) if (inRing(west, x, z)) box(b, x - O[0] - 4, H_WEDGE, z - O[1] - 3, x - O[0] + 4, H_WEDGE + 2.2, z - O[1] + 3, 12)
-    // pier skylight
-    const y = H_PIER + 0.2
-    face(b, [R([300, -503], y), R([300, -499], y), R([490, -499], y), R([490, -503], y)].reverse(), 6, UP)
+    for (const [x, z] of n) if (inRing(west, x, z) && dAir(x, z) > 8) box(b, x - O[0] - 4, hAt(x, z) - 0.2, z - O[1] - 3, x - O[0] + 4, hAt(x, z) + 2.2, z - O[1] + 3, 12)
   }
 
   // ------------------------------------------------------------------ the 10 m wide curved arm (landside canopy / link) and the narrow northern spur
@@ -215,6 +289,7 @@ export default function build(b, opts = {}) {
       }
     }
     capRing(g, H_GARAGE, 1)
+    roofBands(g, H_GARAGE + 0.06, 6.5, 1) // rooftop parking rows
     // dark glazed stair/lift cores on the AirTrain-side corners
     for (const [x, z, sx, sz] of [[-100, -500, 14, 12], [-135, -575, 12, 12]]) {
       const x0 = x - O[0] - sx / 2, z0 = z - O[1] - sz / 2
