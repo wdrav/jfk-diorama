@@ -2,10 +2,12 @@
 // ORIGIN (its scene position [x, z]), REPLACES ([[vertexCount, [cx, cz]], …]: the OSM rings it supersedes) and PRISMS() (scene-coordinate
 // [ring, height] pairs for roof / shadow logic). main.js draws every module listed here; ?lm=off turns them all off, ?lm=twa,t8 picks some.
 import * as twa from './twa.js'
+import * as t1 from './t1.js'
+import * as nt1 from './nt1.js'
 import * as t5 from './t5.js'
 import * as t8 from './t8.js'
 
-export const LANDMARKS = { twa, t5, t8 }
+export const LANDMARKS = { twa, t1, nt1, t5, t8 }
 
 // A builder that moves everything by (dx, dz), keeping the optional shade argument (kit.js placed() drops it).
 export function placedShaded(b, dx, dz) {
