@@ -54,6 +54,8 @@ work is no longer part of the page.
   FAA-style threshold stripes, block-glyph designators (facing the landing direction), aiming-point and touchdown-zone bars,
   side stripes and centreline dashes. Taxiways get mitred joins, double yellow edge lines, and hold-short markings where they
   meet a runway. The paint is geometry; the shader fades thin lines out by distance so nothing shimmers.
+- **Taxiway overpasses.** Taxiways A and B rise on gentle ramps and cross the Van Wyck and JFK Expressways on concrete
+  decks. Planes taxiing there rise and fall with the deck, and the expressway traffic drives underneath.
 - **Ground and sky.** Land cover (grass, scrub, parks, trees, marsh, sand), a Jamaica Bay water mask built from
   terrain tiles, pixel-art turf, long cast shadows, and a cloud bank that hides the edge of the baked data.
 
@@ -90,6 +92,7 @@ it queries Overpass and AWS terrain tiles.
 python3 scripts/fetch_data.py          # everything: OSM airport features, extras, land cover, water mask, plane snapshot
 python3 scripts/fetch_data.py planes   # just the fallback plane snapshot (jfk_planes.json)
 python3 scripts/fetch_data.py extra    # just jfk_extra.json (roads with lanes/oneway/node ids, parking, jet bridges, tower)
+python3 scripts/fetch_data.py aerobridges   # just the id / bridge / layer tags on runway and taxiway ways
 python3 scripts/fetch_data.py ground   # just the land cover and the water mask
 ```
 
@@ -158,6 +161,10 @@ docs/images/           README images
   matches. Cars are kept in typed arrays and in one linked list per lane. The simulation runs at 30 Hz; cars
   that nobody can see are recycled from the thinly used outskirts to where the traffic is meant to be. There are no
   traffic lights, so cars cross each other at junctions without stopping.
+- **Taxiway overpasses.** `demo/overpass.js` finds the OSM taxiway ways tagged `bridge=yes` and chains the same-ref ways on
+  either side into one ramp, deck and ramp polyline with a height per point (ramps fall at a 3 percent grade). `markings.js`
+  draws it like a road bridge, `ground.js` lifts planes by its `heightAt`, and `traffic.js` treats the ground under it as
+  not pavement. `node demo/overpass.js --check` prints a summary.
 - **No build step.** The browser loads the ES modules directly.
 
 ## Deploying (Cloudflare Workers)
