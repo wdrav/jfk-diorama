@@ -374,9 +374,36 @@ def fix_terminal_heights(name="jfk"):
     json.dump(ap, open(f"{OUT}/{name}_airport.json", "w")); json.dump(ex, open(f"{OUT}/{name}_extra.json", "w"))
     print("  terminal heights:", fixed)
 
+RAIL_BOX = "40.600,-73.830,40.690,-73.740"
+
+
+def airtrain(name, origin, bb):
+    """The AirTrain's tracks, stop positions and platforms (OSM): {name}_rail.json, drawn by demo/airtrain.js."""
+    print(f"{name} AirTrain...")
+    data = overpass(f'[out:json][timeout:90];(way["railway"="light_rail"]["service"!="yard"]({bb});node["railway"="stop"]({bb});way["railway"="platform"]({bb}););out geom;')
+    save_rail(data["elements"], name, origin)
+
+
+def save_rail(elements, name, origin):
+    xz = proj(origin)
+    P = lambda q: list(xz(q["lat"], q["lon"]))
+    out = {"tracks": [], "stops": [], "platforms": []}
+    for e in elements:
+        t = e["tags"]
+        if e["type"] == "node":
+            out["stops"].append(P(e))
+        elif t["railway"] == "platform":
+            out["platforms"].append([P(q) for q in e["geometry"]][:-1])
+        else:
+            out["tracks"].append({"id": e["id"], "nodes": e["nodes"], "line": [P(q) for q in e["geometry"]], "bridge": t.get("bridge") == "yes", "tunnel": "tunnel" in t})
+    json.dump(out, open(f"{OUT}/{name}_rail.json", "w"))
+    print("  ", len(out["tracks"]), "tracks,", len(out["stops"]), "stops,", len(out["platforms"]), "platforms")
+
 
 if __name__ == "__main__":
     import sys
+    if sys.argv[1:] == ["rail"]:  # just the AirTrain: jfk_rail.json
+        airtrain("jfk", JFK, RAIL_BOX); sys.exit()
     if sys.argv[1:] == ["heights"]:
         fix_terminal_heights(); sys.exit()
     if sys.argv[1:] == ["roads"]:
@@ -394,5 +421,6 @@ if __name__ == "__main__":
     planes("jfk", JFK, 10, also_lol=True)
     airport_extra("jfk", JFK, "40.615,-73.835,40.668,-73.738")
     fix_terminal_heights(); tidy_roads()
+    airtrain("jfk", JFK, RAIL_BOX)
     landcover("jfk", JFK, "40.615,-73.835,40.668,-73.738")
     water_mask("jfk", JFK, 40.700, 40.575, -73.880, -73.675, W=1024, H=1024, z=15)  # ~17 m per pixel

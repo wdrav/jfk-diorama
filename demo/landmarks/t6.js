@@ -26,7 +26,7 @@ const ZONES = [
   [0, 62, -30, 60, 9], [0, 62, -50, -30, 11], [0, 62, -200, -50, 12.5], // west concourse
   [62, 150, -30, 60, 12], [62, 150, -62, -30, 14.5], [62, 150, -200, -62, 17], // central hall
   [150, 194.3, -30, 60, 13], [150, 194.3, -62, -30, 16], [150, 194.3, -130, -62, 18.5], [150, 182, -200, -130, 11], // east hall + north pier
-  [194.3, 250, -30, 10, 14], [194.3, 250, -62, -30, 17], [194.3, 250, -200, -62, 20], [194.3, 250, 10, 60, 7], // head end (T5 connector side) + kerb tab
+  [194.3, 250, -30, 10, 14], [194.3, 250, -62, -30, 17], [194.3, 250, -200, -62, 20], [194.3, 250, 10, 60, 15.4, 11.6], // head end (T5 connector side) + the walkway to the AirTrain, which stands over the kerb roads (6th value: its underside)
 ]
 const clipHalf = (poly, f) => {
   const out = []
@@ -38,14 +38,14 @@ const clipHalf = (poly, f) => {
   return out
 }
 const simplify = (r) => r.filter((p, i) => { const a = r[(i + r.length - 1) % r.length], c = r[(i + 1) % r.length]; return Math.abs((p[0] - a[0]) * (c[1] - a[1]) - (p[1] - a[1]) * (c[0] - a[0])) > 0.3 })
-const ZP = ZONES.map(([u0, u1, v0, v1, H]) => {
+const ZP = ZONES.map(([u0, u1, v0, v1, H, y0 = 0]) => {
   let p = RING_UV
   p = clipHalf(p, (q) => q[0] - u0); p = clipHalf(p, (q) => u1 - q[0]); p = clipHalf(p, (q) => q[1] - v0); p = clipHalf(p, (q) => v1 - q[1])
   p = p.length >= 3 ? simplify(ringOut(p)) : []
-  return { poly: p, H }
+  return { poly: p, H, y0 }
 }).filter((z) => z.poly.length >= 3 && Math.abs(ringArea(z.poly)) > 4)
 const inPoly = (r, [x, y]) => { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) if ((r[i][1] > y) !== (r[j][1] > y) && x < ((r[j][0] - r[i][0]) * (y - r[i][1])) / (r[j][1] - r[i][1]) + r[i][0]) c = !c; return c }
-const zoneAt = (u, v) => ZP.find((z) => inPoly(z.poly, [u, v]))
+const zoneAt = (u, v) => ZP.find((z) => !z.y0 && inPoly(z.poly, [u, v]))
 const Hat = (u, v) => { const z = zoneAt(u, v); return z ? z.H : 0 }
 
 export const PRISMS = () => [...ZP.map((z) => [z.poly.map(([u, v]) => toXZ(u, v)), z.H]), [[[152, -98], [180, -98], [180, -70], [152, -70]].map(([u, v]) => toXZ(u, v)), 22.5]]
@@ -86,6 +86,7 @@ export default function build(b, opts = {}) {
   ZP.forEach((z, zi) => {
     const r = z.poly, H = z.H
     for (const [i, j, k] of earClip(r)) F([W(r[i][0], r[i][1], H), W(r[j][0], r[j][1], H), W(r[k][0], r[k][1], H)], 13, UP, 0.9)
+    if (z.y0) for (const [i, j, k] of earClip(r)) F([W(r[i][0], r[i][1], z.y0), W(r[j][0], r[j][1], z.y0), W(r[k][0], r[k][1], z.y0)], 1, DOWN, 0.2)
     for (let i = 0; i < r.length; i++) {
       const a = r[i], c = r[(i + 1) % r.length], du = c[0] - a[0], dv = c[1] - a[1], L = Math.hypot(du, dv)
       if (L < 0.4) continue
@@ -98,6 +99,7 @@ export default function build(b, opts = {}) {
         if (st > 1.7) { wallStrip(a, c, y0, H - 0.7, 6, nrm, 0.6); wallStrip(a, c, H - 0.7, H, 10, nrm, 0.7) } else wallStrip(a, c, y0, H, 10, nrm, 0.65)
         continue
       }
+      if (z.y0) { wallStrip(a, c, z.y0, z.y0 + 0.5, 1, nrm, 0.4); wallStrip(a, c, z.y0 + 0.5, H - 0.6, 6, nrm, 0.6); wallStrip(a, c, H - 0.6, H, 10, nrm, 0.75); continue }
       // exterior wall: plinth, glass bays with mullions, floor band, white fascia
       const yb = 0.9, yt = H - 1.1, n = Math.max(1, Math.round(L / 9))
       wallStrip(a, c, 0, yb, 1, nrm, 0.4)

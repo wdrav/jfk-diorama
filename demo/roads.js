@@ -1,5 +1,7 @@
 // Roads: heights, lane layout, and the drawn surface. Takes the tidied network (roadnet.js) and draws it as one joined-up
 // surface: kerbs, asphalt, lane paint, and 3D decks with parapets. Palette kinds: 3 asphalt, 7 yellow, 10 white, 12 concrete.
+import { solveHeights } from './heights.js'
+import { clearance } from './passages.js'
 import { WHITE, YELLOW, cumLen, offsetLine, sc, strip, disc, visible, paint } from './strips.js'
 
 const hyp = Math.hypot
@@ -10,83 +12,12 @@ const rankOf = (hw) => isMw(hw) ? 4 : /^(primary|secondary)/.test(hw) ? 3 : hw.s
 const levelOf = (r) => (r.tunnel ? -1 : (r.layer || 0) + (r.bridge ? 1 : 0))
 const LANE_W = 3.6
 const painted = (r) => rankOf(r.hw) > 0 || (r.nl || 1) >= 2
-const bridgeDeck = (r) => (!r.bridge || r.tunnel ? 0 : Math.max(1, Math.min(2, r.layer || 1)) === 2 ? 9.5 : 5.5)
 const smooth01 = (t) => { const c = t < 0 ? 0 : t > 1 ? 1 : t; return c * c * (3 - 2 * c) }
 
-// Road deck heights (metres). Bridge ways sit at 5.5 m (layer 1) or 9.5 m (layer 2). One shared height field makes every
-// ramp consistent: the nodes where a deck ends on the ground road it continues into are PINNED at deck height, and each
-// pin sinks at RAMP_GRADE along the ground ways leaving it (graph distance, so a ramp keeps falling across the next way
-// instead of stopping at a node). A bridge way that ends where it meets several ground ways (a junction) comes down to
-// the ground by itself. Populates r.hy (per original vertex) and r.hyf (arclength -> height, null on flat roads) so the
-// profile can sample a ramp as finely as it needs; consumers draw / drive on the profile (r.prof).
-const RAMP_GRADE = 0.1
-const rampLen = (H) => H / RAMP_GRADE
-const ramp = (H, d) => { const R = rampLen(H); return d >= R ? 0 : H * (1 - smooth01(d / R)) }
+/** Road heights (heights.js): sets r.hy (per vertex) and r.hyf (arclength -> height; null on flat roads). */
 export function computeRoadHeights(roads) {
-  const nodeWays = new Map()
-  for (const r of roads) {
-    if (r.tunnel || !r.nodes?.length) continue
-    for (const id of r.nodes) { let a = nodeWays.get(id); if (!a) nodeWays.set(id, a = []); if (!a.includes(r)) a.push(r) }
-  }
-  const pin = new Map(), levels = new Set()
-  for (const [id, ws] of nodeWays) {
-    let sumB = 0, cntB = 0, allB = true
-    for (const w of ws) { const h = bridgeDeck(w); if (h > 0) { sumB += h; cntB++ } else allB = false }
-    if (cntB > 0 && (allB || ws.length === 2)) { const h = sumB / cntB; pin.set(id, h); levels.add(h) }
-  }
-  // graph distance (along ground ways only) from the nearest pin of each level
-  const adj = new Map()
-  const link = (a, c, d) => { let l = adj.get(a); if (!l) adj.set(a, l = []); l.push([c, d]) }
-  for (const r of roads) {
-    if (r.tunnel || !r.nodes?.length || bridgeDeck(r) > 0) continue
-    const cl = cumLen(r.line)
-    for (let i = 0; i < r.nodes.length - 1; i++) { const d = cl[i + 1] - cl[i]; link(r.nodes[i], r.nodes[i + 1], d); link(r.nodes[i + 1], r.nodes[i], d) }
-  }
-  const dist = new Map()    // level -> Map(node -> distance)
-  for (const H of levels) {
-    const R = rampLen(H), D = new Map(), q = []
-    for (const [id, h] of pin) if (h === H) { D.set(id, 0); q.push(id) }
-    while (q.length) {
-      const a = q.shift(), da = D.get(a)
-      for (const [c, d] of adj.get(a) || []) if (da + d < R && da + d < (D.get(c) ?? Infinity)) { D.set(c, da + d); q.push(c) }
-    }
-    dist.set(H, D)
-  }
-  const nodeH = (id) => { if (pin.has(id)) return pin.get(id); let m = 0; for (const [H, D] of dist) { const d = D.get(id); if (d !== undefined) m = Math.max(m, ramp(H, d)) } return m }
-  for (const r of roads) {
-    const n = r.line.length, hy = new Float32Array(n)
-    r.hy = hy; r.hyf = null
-    if (r.tunnel || n < 2) continue
-    const cl = cumLen(r.line), len = cl[n - 1]
-    if (len < 0.5) continue
-    const deck = bridgeDeck(r)
-    let f = null
-    if (deck > 0) {
-      const he = [nodeH(r.nodes[0]), nodeH(r.nodes[n - 1])]
-      if (Math.abs(he[0] - deck) > 0.05 || Math.abs(he[1] - deck) > 0.05) {
-        const both = Math.abs(he[0] - deck) > 0.05 && Math.abs(he[1] - deck) > 0.05
-        const Re = he.map((h) => Math.min(rampLen(Math.abs(deck - h)), len * (both ? 0.5 : 1)))
-        f = (s) => {
-          let dn = 0, up = 0
-          for (let e = 0; e < 2; e++) {
-            const diff = deck - he[e]; if (Math.abs(diff) <= 0.05) continue
-            const d = e ? len - s : s; if (d >= Re[e]) continue
-            const k = diff * (1 - smooth01(d / Re[e]))
-            if (k > 0) dn = Math.max(dn, k); else up = Math.max(up, -k)
-          }
-          return deck - dn + up
-        }
-      } else f = () => deck
-    } else {
-      const src = []
-      r.nodes.forEach((id, i) => { for (const [H, D] of dist) { const d = pin.has(id) && pin.get(id) === H ? 0 : D.get(id); if (d !== undefined) src.push([H, d, cl[i]]) } })
-      if (src.length) f = (s) => { let m = 0; for (const [H, d, s0] of src) m = Math.max(m, ramp(H, d + Math.abs(s - s0))); return m }
-    }
-    if (!f) continue
-    for (let i = 0; i < n; i++) hy[i] = f(cl[i])
-    if (deck > 0 || hy.some((v) => v > 0.02)) r.hyf = f
-    else r.hy = hy
-  }
+  for (const r of roads) r.level = levelOf(r)
+  return solveHeights(roads)
 }
 
 // Where the travelled lanes of road r are, as the paint above lays them out (used by traffic.js): offsets (m, right of the
@@ -245,7 +176,8 @@ function buildProfile(r) {
 
 // 3D structure for an elevated bridge deck (slab + parapets + piers) or a ramped ground approach (solid embankment).
 // open(x, z, y): true where another road joins at this height, so there is no parapet there.
-export function drawBridgeStructure(b, pts, W, w, hy, open = null) {
+// blocked(x, z): true where a pier can't stand (on a road); it moves along the deck to the nearest free spot.
+export function drawBridgeStructure(b, pts, W, w, hy, open = null, blocked = null) {
   const n = pts.length
   const addTo = (o, a) => (typeof o === 'number' ? o + a : o.map((v) => v + a))
   const l = offsetLine(pts, sc(W, -0.5)), rr = offsetLine(pts, sc(W, 0.5))
@@ -283,7 +215,10 @@ export function drawBridgeStructure(b, pts, W, w, hy, open = null) {
   // Concrete piers along elevated spans
   {
     const cl = cumLen(pts), len = cl[n - 1], step = 32
-    for (let s = Math.min(18, len * 0.5); s < len - 8; s += step) {
+    const at = (s) => { let i = 0; while (i < n - 2 && s > cl[i + 1]) i++; const t = (s - cl[i]) / ((cl[i + 1] - cl[i]) || 1); return [pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t] }
+    for (let s0 = Math.min(18, len * 0.5); s0 < len - 8; s0 += step) {
+      let s = s0
+      if (blocked) { const o = [0, 4, -4, 8, -8, 12, -12].find((o) => s0 + o > 2 && s0 + o < len - 2 && !blocked(...at(s0 + o))); if (o === undefined) continue; s = s0 + o }
       let i = 0; while (i < n - 2 && s > cl[i + 1]) i++
       const t = (s - cl[i]) / ((cl[i + 1] - cl[i]) || 1)
       const y = hy[i] + (hy[i + 1] - hy[i]) * t
@@ -358,9 +293,8 @@ function corners(b, p, arms, grow, kind, shade) {
 }
 
 const ASPHALT = 3, KERB = 12
-/** Draws tidied roads (roadnet.js): b = the flat road layer, bridgeB = the 3D builder for everything off the ground. Sets r.prof, which traffic.js drives on. Returns the overlap test (coverage). */
+/** Draws tidied roads (roadnet.js) after computeRoadHeights: b = the flat road layer, bridgeB = the 3D builder for everything off the ground. Sets r.prof, which traffic.js drives on. Returns the overlap test (coverage). */
 export function paintRoads(b, roads, bridgeB) {
-  computeRoadHeights(roads)
   const isElev = (r) => r.hy.some((v) => v > 0.05), kerbOf = (r) => (rankOf(r.hw) || r.nl > 1 ? 0.75 : 0.5)
   // the graph: node id -> the ways through it. inc = incidences (a way's end counts 1, an interior pass 2): >= 3 is a junction
   const nodes = new Map()
@@ -435,9 +369,10 @@ export function paintRoads(b, roads, bridgeB) {
   for (const r of flat) if (painted(r)) paintWay(b, r, false, 0)
   b.pwv = 0
   // off the ground: decks and their ramped approaches
+  const space = clearance(flat, (r) => r.w / 2 + 0.6, 0, 0)
   for (const r of elev.sort((p, q) => levelOf(p) - levelOf(q) || prio(p) - prio(q))) {
     const p = r.prof
-    drawBridgeStructure(bridgeB, p.pts, p.W, r.w, p.hy, (x, z, y) => covered(x, z, y, r, -0.5, false))
+    drawBridgeStructure(bridgeB, p.pts, p.W, r.w, p.hy, (x, z, y) => covered(x, z, y, r, -0.5, false), (x, z) => space.top(x, z, 0.8) > -1)
     strip(bridgeB, p.pts, p.W, ASPHALT, 0.5, 0, p.hy, 0.04)
     if (painted(r)) paintWay(bridgeB, r, true, 0.09)
   }

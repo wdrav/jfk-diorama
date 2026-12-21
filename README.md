@@ -52,6 +52,8 @@ work is no longer part of the page.
 - **A tidy road network.** `demo/roadnet.js` cleans up the OSM roads (prunes stubs, closes map gaps, rounds corners) and
   `demo/roads.js` draws them as one surface: kerbs, lane paint that stops at junctions, ramps that peel off side by side, and
   decks on piers whose parapets open where roads merge.
+- **The AirTrain.** `demo/airtrain.js`: the real guideway and stations, with trains on the terminal loop and the Jamaica and Howard
+  Beach lines. One simplification: the stretch past New Terminal One, a tunnel in OSM, is drawn in the open.
 - **Real runway markings.** `demo/markings.js`: runways get
   FAA-style threshold stripes, block-glyph designators (facing the landing direction), aiming-point and touchdown-zone bars,
   side stripes and centreline dashes. Taxiways get mitred joins, double yellow edge lines, and hold-short markings where they
@@ -94,6 +96,7 @@ it queries Overpass and AWS terrain tiles.
 python3 scripts/fetch_data.py          # everything: OSM airport features, extras, land cover, water mask, plane snapshot
 python3 scripts/fetch_data.py planes   # just the fallback plane snapshot (jfk_planes.json)
 python3 scripts/fetch_data.py extra    # just jfk_extra.json (roads with lanes/oneway/node ids, parking, jet bridges, tower)
+python3 scripts/fetch_data.py rail     # just the AirTrain (jfk_rail.json)
 python3 scripts/fetch_data.py aerobridges   # just the id / bridge / layer tags on runway and taxiway ways
 python3 scripts/fetch_data.py ground   # just the land cover and the water mask
 ```
@@ -129,6 +132,9 @@ demo/                  The web app (static files)
   planelights.js       Night-mode aircraft lights (nav, strobes, beacons, windows)
   roadnet.js           Tidies the OSM road network (used by both roads.js and traffic.js)
   roads.js             Road heights, lanes and the drawn road surface; strips.js has the shared drawing helpers
+  heights.js           One height solver for elevated roads and the AirTrain (clearance at crossings, limited slopes)
+  passages.js          Openings where a road or train runs through a building; walkways that stand over roads
+  airtrain.js          The AirTrain: guideway, stations, trains
   nightlights.js       Street lamps, gate floodlights, taxiway and runway lights, and the light they throw on the ground
   traffic.js           Cars: road graph, errands (a terminal kerb, then out), lane following, instanced rendering
   models/cars/         Baked car models (cars.bin + cars.json, about 210 KB) and Kenney's licence
@@ -138,7 +144,7 @@ demo/                  The web app (static files)
   data/                Baked OSM, land cover, water and snapshot JSON
   ol -> ../vendor/open-liveries   (symlink)
 scripts/
-  check/               Checks: roads.mjs, landmarks.mjs (data only); traffic.mjs, fps.mjs, flyover.mjs (dev server + Chrome)
+  check/               Checks: roads.mjs, landmarks.mjs (data only); traffic.mjs, airtrain.mjs, fps.mjs, flyover.mjs (dev server + Chrome)
   serve.py             Static server + /api/live + parked-plane memory
   fetch_data.py        Data baking (OSM, terrain, plane snapshot)
   bake_cars.py         Bakes Kenney's Car Kit into models/cars/ (palette colours become vertex colours)

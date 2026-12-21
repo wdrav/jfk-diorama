@@ -9,7 +9,9 @@ import { createTraffic } from './traffic.js'
 import { createGround } from './ground.js'
 import { buildOverpasses } from './overpass.js'
 import { tidyRoads } from './roadnet.js'
-import { paintRoads } from './roads.js'
+import { paintRoads, computeRoadHeights } from './roads.js'
+import { clearance, cutOpenings, walkwayBase } from './passages.js'
+import { prepareRail, drawRail, createTrains } from './airtrain.js'
 import { createNightLights, lightRoads, lightAprons, lightTaxiways } from './nightlights.js'
 import { paintRunway, paintTaxiways, paintTaxiOverpasses, mergeRunways } from './markings.js'
 import { createMiniMap, distanceKm } from './minimap.js'
@@ -522,7 +524,7 @@ function groundPieces(p, overpass) {
 // 0.5 = neutral; the shader scales colour by 0.9 + 0.2 * shade) is how a module gets bay / panel patterns without extra palette slots.
 const landmarkBuilder = (b) => ({ tri: (p, q, r, k, s = 0.5) => b.tri(p, q, r, k, s), quad: (p, q, r, t, k, s = 0.5) => b.quad(p, q, r, t, k, s) })
 
-function buildAirport(ap, withGround = true, extra = null, land = null, overpass = null) {
+function buildAirport(ap, withGround = true, extra = null, land = null, overpass = null, rail = null) {
   const b = new Builder(), grp = new THREE.Group()
   // flat layers, bottom to top
   const L = { land: new Builder(), parking: new Builder(), road: new Builder(), apron: new Builder(), taxi: new Builder(), taxiLine: new Builder(), runway: new Builder(), runwayPaint: new Builder(), stand: new Builder() }
@@ -541,10 +543,13 @@ function buildAirport(ap, withGround = true, extra = null, land = null, overpass
   // vertex count and centroid: the rings carry no tags). Only where the airport is drawn with its real ground.
   const lms = withGround ? activeLandmarks(params) : []
   const replaced = (r) => lms.some(([, m]) => m.REPLACES.some(([n, [cx, cz]]) => Math.abs(r.length - n) <= 1 && Math.hypot(r.reduce((t, q) => t + q[0], 0) / r.length - cx, r.reduce((t, q) => t + q[1], 0) / r.length - cz) < 3))
+  const links = [], central = (r) => r.some((p) => Math.hypot(...p) < 1500) // small untagged buildings: maybe walkways over a road, so drawn once the roads are known
   ap.features.forEach((f, i) => {
     if (f.k === 'building' && Math.hypot(...f.p[0]) > CLIP) return
     const ring = f.closed ? f.p.slice(0, -1) : f.p
     if (f.closed && ring.length > 2 && replaced(ring)) return
+    if (rail && f.k === 'building' && /^Terminal(s 5 6| 8)$/.test(f.n || '') && f.h === 7) return // AirTrain stations: airtrain.js
+    if (withGround && f.k === 'building' && f.closed && f.h === 7 && Math.abs(area(ring)) < 2600 && central(ring)) { links.push([area(ring) < 0 ? [...ring].reverse() : ring, i]); return }
     switch (f.k) {
       case 'apron': if (f.closed && ring.length > 2) { L.apron.polygon(ring, 0.2, 5, rand(i)); aprons.push(ring) } break
       case 'taxiway': taxis.push(f.p); break
@@ -598,14 +603,28 @@ function buildAirport(ap, withGround = true, extra = null, land = null, overpass
     }
   }
   for (const [, m] of lms) { // the modules draw origin-relative with b.tri/b.quad(…, kind[, shade]); the scene's Builder wants a shade
-    m.default(placedShaded(landmarkBuilder(b), m.ORIGIN[0], m.ORIGIN[1]))
+    m.default(placedShaded(landmarkBuilder(b), m.ORIGIN[0], m.ORIGIN[1]), rail ? { skip: ['station', 'annex'] } : {}) // the stations are airtrain.js's
     for (const [r, h] of m.PRISMS()) { roofs.mark(r, h); prisms.push([r, h]) }
   }
   // roads, runways and taxiways with their markings (markings.js): flat layers, drawn in the order of L's keys
   const runways = mergeRunways(ap.features)
-  const net = tidyRoads(roads, (p) => aprons.some((r) => inside(p, r)))
+  const onApron0 = (p) => aprons.some((r) => inside(p, r))
+  const plain = links.length ? tidyRoads(roads, onApron0) : [], solid = links.filter(([r]) => !walkwayBase(r, plain)).map(([r]) => r)
+  const net = tidyRoads(roads, onApron0, [...prisms.filter(([r, h]) => h > 7 && central(r)).map(([r]) => r), ...solid])
   grp.userData.roads = net // traffic drives on exactly what is drawn
+  computeRoadHeights(net)
+  const track = rail && prepareRail(rail, net); grp.userData.rail = track
+  for (const [r, i] of links) { // walkways stand above the road on posts; the rest are ordinary little buildings
+    const base = walkwayBase(r, net)
+    b.extrude(r, base, base ? 4 : 7, 1, 2, rand(i), !!base); if (base) b.polygon(r, base, 1, 0.2)
+    roofs.mark(r, base + (base ? 4 : 7)); prisms.push([r, base + (base ? 4 : 7)])
+  }
+  { // openings where a road or the train runs through a building
+    const through = net.filter((r) => !r.tunnel && r.line.some((p) => Math.hypot(...p) < 1500) && !(r.hw === 'service' && r.line.filter(onApron0).length > r.line.length / 2))
+    const n = cutOpenings(b, [clearance(through, (r) => r.w / 2 + 0.3, 0.6, 4.7), ...(track ? [track.space] : [])]); if (params.has('debug')) console.log('openings cut in', n, 'faces')
+  }
   const covered = paintRoads(L.road, net, b)
+  if (track) drawRail(b, track, net, lights, (p) => prisms.some(([r, h]) => h > 14 && inside(p, r)))
   { // lamps: streets, gates, taxiways (runways add theirs in paintRunway)
     const boxed = (rs) => { const q = rs.map((r) => { const xs = r.map((p) => p[0]), zs = r.map((p) => p[1]); return [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs), r] }); return (p) => q.some(([a, c, d, e, r]) => p[0] > a && p[0] < d && p[1] > c && p[1] < e && inside(p, r)) }
     const onApron = boxed(aprons), inBuilding = boxed(prisms.filter(([, h]) => h > 7).map(([r]) => r))
@@ -914,7 +933,7 @@ async function paintFleet(fleet, liveries) {
 
 // ---------------------------------------------------------------- data + scenes
 const load = (f) => fetch(`./data/${f}.json`).then((r) => r.json())
-const [jAp, jPl, jWater, jExtra, worldLand, jLand] = await Promise.all(['jfk_airport', 'jfk_planes', 'jfk_water', 'jfk_extra', 'world_land', 'jfk_land'].map(load))
+const [jAp, jPl, jWater, jExtra, worldLand, jLand, jRail] = await Promise.all(['jfk_airport', 'jfk_planes', 'jfk_water', 'jfk_extra', 'world_land', 'jfk_land', 'jfk_rail'].map(load))
 const minimap = createMiniMap($('#minimap'), worldLand)
 { // JFK water mask (1 = water) -> linear-filtered texture, so the shoreline comes out smooth
   const px = new Uint8Array(jWater.w * jWater.h * 4)
@@ -928,7 +947,7 @@ const minimap = createMiniMap($('#minimap'), worldLand)
 const jOverpass = buildOverpasses(jAp.features)
 // bridges for gate stands the OSM data has none for (jetbridges.js); drawn by the jet_bridge loop like the mapped ones. `jb=off` hides them.
 const jExtraJb = params.get('jb') === 'off' ? jExtra : { ...jExtra, features: [...jExtra.features, ...inferJetBridges(jAp.features, jExtra.features)] }
-const jfkWorld = buildAirport(jAp, true, jExtraJb, jLand, jOverpass)
+const jfkWorld = buildAirport(jAp, true, jExtraJb, jLand, jOverpass, params.get('rail') === 'off' ? null : jRail)
 jfkWorld.userData.heightAt = () => 0
 // Pick default style from the current time in New York (DST-aware): sunset/sunrise look by day, night lights after dark.
 function nyStyle() {
@@ -941,6 +960,8 @@ const fleet = createFleet(jfkWorld, standSnapper(jAp, jExtra), createGround(jAp.
 if (params.has('debug')) window.__fleet = fleet
 jfkWorld.add(fleet.grp)
 const traffic = createTraffic(jfkWorld, [...jExtra.features.filter((f) => f.k !== 'road'), ...jfkWorld.userData.roads], jAp.features, { overpass: jOverpass }); jfkWorld.add(traffic.grp)
+const airtrain = jfkWorld.userData.rail ? createTrains(jfkWorld.userData.rail) : null; if (airtrain) jfkWorld.add(airtrain.grp)
+if (params.has('debug')) window.__airtrain = airtrain
 const GEO = { origin: jAp.origin, airport: 'JFK', name: 'JFK' }
 const HOME = { pos: [850, 650, 100], target: [250, 0, -520] } // JetBlue's T5 from the south-east
 const worlds = [jfkWorld]
@@ -1446,6 +1467,7 @@ function frame(now) {
   const H = innerHeight, nowS = now / 1000
   const tanF = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))
   fleet.lights.tick((now - t0) / 1000, (pixel > 1 ? rtPixel : rtSmooth).height)
+  airtrain?.tick(now, S)
   traffic.tick(now, camera, S, (pixel > 1 ? rtPixel : rtSmooth).height)
   fleet.list.forEach((p) => {
     fleet.position(p, nowS, p.m.position)

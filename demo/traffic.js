@@ -107,43 +107,6 @@ function buildAirside(apFeatures, features, runways) {
   }
 }
 
-// Solid building footprint test (spatial grid). Returns true if (x, y, z) lies inside a building/terminal/hangar/garage
-// polygon whose roof sits above y, so cars driving under covered overhangs or canopies never clip visibly through walls.
-function buildBuildings(apFeatures, features) {
-  const CELL = 64, key = (i, j) => i * 65536 + j
-  const G = new Map(), KIND = new Set(['building', 'terminal', 'hangar', 'garage'])
-  const addPoly = (ring, holes, h) => {
-    const r = ring[0][0] === ring.at(-1)[0] && ring[0][1] === ring.at(-1)[1] ? ring.slice(0, -1) : ring
-    if (r.length < 3) return
-    let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9
-    for (const [x, z] of r) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (z < z0) z0 = z; if (z > z1) z1 = z }
-    const P = { rings: [r, ...holes], x0, x1, z0, z1, h }
-    for (let i = Math.floor(x0 / CELL); i <= Math.floor(x1 / CELL); i++)
-      for (let j = Math.floor(z0 / CELL); j <= Math.floor(z1 / CELL); j++) {
-        const k = key(i, j); let a = G.get(k); if (!a) G.set(k, a = []); a.push(P)
-      }
-  }
-  for (const f of apFeatures) if (KIND.has(f.k) && f.closed && f.p?.length > 3) addPoly(f.p, [], f.k === 'terminal' ? (f.h > 8 ? f.h : 22) : f.k === 'hangar' ? Math.max(f.h || 0, 18) : (f.h || 7))
-  for (const f of features) if (KIND.has(f.k) && f.ring?.length > 2) addPoly(f.ring, f.holes || [], f.k === 'terminal' ? (f.h > 8 ? f.h : 22) : f.k === 'hangar' ? Math.max(f.h || 0, 18) : (f.h || 7))
-  return (x, y, z) => {
-    const ps = G.get(key(Math.floor(x / CELL), Math.floor(z / CELL))); if (!ps) return false
-    for (let p = 0; p < ps.length; p++) {
-      const P = ps[p]
-      if (y > P.h + 0.5 || x < P.x0 || x > P.x1 || z < P.z0 || z > P.z1) continue
-      let c = false
-      for (let ri = 0; ri < P.rings.length; ri++) {
-        const r = P.rings[ri]
-        for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
-          const a = r[i], b = r[j]
-          if ((a[1] > z) !== (b[1] > z) && x < ((b[0] - a[0]) * (z - a[1])) / (b[1] - a[1]) + a[0]) c = !c
-        }
-      }
-      if (c) return true
-    }
-    return false
-  }
-}
-
 export function createTraffic(world, features, apFeatures, opts = {}) {
   const grp = new THREE.Group(); grp.name = 'traffic'
   const tr = { grp, tick() {}, stats: null }
@@ -216,7 +179,6 @@ export function createTraffic(world, features, apFeatures, opts = {}) {
     // TODO (later): the excluded airside service roads (tr.airside.ways) could carry airport ground vehicles (tugs, fuel trucks, belt loaders).
     // taxiway overpass decks and ramps are not ground pavement: roads and cars pass under them
     const flatPave = buildAirside(apFeatures, features, mergeRunways(apFeatures)), pave = opts.overpass ? (x, z) => (opts.overpass.isElevated(x, z) ? 41 : flatPave(x, z)) : flatPave
-    const inBldg = buildBuildings(apFeatures, features)
     const air = new Set(), densify = (line, step) => {
       const q = []
       for (let i = 0; i < line.length - 1; i++) { const a = line[i], b = line[i + 1], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step)); for (let k = 0; k < n; k++) q.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]) }
@@ -557,7 +519,7 @@ export function createTraffic(world, features, apFeatures, opts = {}) {
         if (!alive[i]) continue
         const f = fade[i]; if (f <= 0.01) continue
         const t = typ[i], adv = V[i] * simAcc, x = PX[i] + HX[i] * adv, hy = HY[i], y = PY[i] + hy * adv, z = PZ[i] + HZ[i] * adv, len = TL[t]
-        if (inBldg(x, y, z) || (y <= 0.1 && pave(x, z) < 0)) continue
+        if (y <= 0.1 && pave(x, z) < 0) continue
         const cw = M[3] * x + M[7] * y + M[11] * z + M[15]
         if (cw <= 0.5) continue
         const pad = cw * 0.1 + len * 3 * Math.abs(M[0]) // generous: cars just off-screen stay in
@@ -623,7 +585,7 @@ export function createTraffic(world, features, apFeatures, opts = {}) {
       const bad = []; for (const e of E) for (let k = 0; k < e.nl; k++) { const L = lane(e, k); if (!(L.len > 0) || L.x.some((v) => !(Math.abs(v) < 1e5)) || L.dx.some((v) => !(Math.abs(v) <= 1.01)) || L.y.some((v) => !(v >= -1 && v < 20))) bad.push({ id: e.way.id, k, len: L.len, x: [...L.x].slice(0, 4), y: [...L.y].slice(0, 4), tp: e.way.tp }) }
       for (let i = 0; i < N; i++) if (alive[i] && !(V[i] >= 0)) bad.push({ car: i, way: E[eid[i]].way.id })
       let touching = 0 // cars of different lanes standing in each other (same height, centres under 2.2 m apart)
-      for (let i = 0; i < N; i++) if (alive[i] && !dying[i] && !inBldg(PX[i], PY[i], PZ[i])) for (let j = i + 1; j < N; j++) if (alive[j] && !dying[j] && Math.abs(PX[i] - PX[j]) < 2.2 && Math.abs(PZ[i] - PZ[j]) < 2.2 && Math.abs(PY[i] - PY[j]) < 2 && Math.hypot(PX[i] - PX[j], PZ[i] - PZ[j]) < 2.2) touching++
+      for (let i = 0; i < N; i++) if (alive[i] && !dying[i]) for (let j = i + 1; j < N; j++) if (alive[j] && !dying[j] && Math.abs(PX[i] - PX[j]) < 2.2 && Math.abs(PZ[i] - PZ[j]) < 2.2 && Math.abs(PY[i] - PY[j]) < 2 && Math.hypot(PX[i] - PX[j], PZ[i] - PZ[j]) < 2.2) touching++
       return { bad, touching, pairs, overlap, minGap, unordered, meanV: vs / nv, slow, cars: nv, cat, inner, laneKm }
     }
     window.__traffic = tr

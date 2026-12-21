@@ -142,5 +142,5 @@ export default function build(b, opts = {}) {
 
 // For the scene (demo/main.js): the OSM outlines this module replaces ([vertex count, centroid] in scene metres: the TWA head house way 284907419,
 // the two hotel wings and the two flight tubes, which have no tags), and footprints (scene metres) + heights for cast shadows and roof marking.
-export const REPLACES = [[92, [24, -495]], [27, [40, -574]], [22, [60, -424]], [9, [75, -546]], [9, [85, -451]]]
+export const REPLACES = [[92, [24, -495]], [27, [40, -574]], [22, [60, -424]], [9, [77.8, -547.4]], [9, [88.6, -448.6]]]
 export const PRISMS = () => [[TWA, 14.5], [WING_N, 22], [WING_S, 22]].map(([r, h]) => [r.map(([x, z]) => [x + ORIGIN[0], z + ORIGIN[1]]), h])
