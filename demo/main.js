@@ -893,12 +893,10 @@ const minimap = createMiniMap($('#minimap'), worldLand)
 const jOverpass = buildOverpasses(jAp.features)
 const jfkWorld = buildAirport(jAp, true, jExtra, jLand, jOverpass)
 jfkWorld.userData.heightAt = () => 0
-// Pick default style from the current time in New York (DST-aware): sunrise/golden hour, daytime diorama, or night lights.
+// Pick default style from the current time in New York (DST-aware): sunset/sunrise look by day, night lights after dark.
 function nyStyle() {
   const h = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', hour12: false }).format(new Date())) % 24
-  if (h >= 20 || h < 5) return 'night'
-  if (h < 9 || h >= 17) return 'sunrise'
-  return 'diorama'
+  return (h >= 20 || h < 5) ? 'night' : 'sunrise'
 }
 let style = STYLES[params.get('style')] ? params.get('style') : nyStyle()
 let liveriesLib = null, selected = null, down = null
