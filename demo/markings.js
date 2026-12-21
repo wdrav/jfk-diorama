@@ -186,8 +186,8 @@ export function computeRoadHeights(roads) {
 }
 
 // 3D structure for an elevated bridge deck (slab + parapets + piers) or a ramped ground approach (solid embankment).
-function drawBridgeStructure(b, r, hy) {
-  const pts = r.prof.pts, n = pts.length, w = r.w, W = r.prof.W
+function drawBridgeStructure(b, pts, W, w, hy) {
+  const n = pts.length
   const addTo = (o, a) => (typeof o === 'number' ? o + a : o.map((v) => v + a))
   const l = offsetLine(pts, sc(W, -0.5)), rr = offsetLine(pts, sc(W, 0.5))
   const old = b.pwv; b.pwv = 0
@@ -461,7 +461,7 @@ export function paintRoads(b, roads, bridgeB = null) {
   // 3D elevated bridges and their smooth ramped approaches
   if (bridgeB && elevRoads.length) {
     for (const r of elevRoads.sort((p, q) => levelOf(p) - levelOf(q))) {
-      drawBridgeStructure(bridgeB, r, r.prof.hy)
+      drawBridgeStructure(bridgeB, r.prof.pts, r.prof.W, r.w, r.prof.hy)
       strip(bridgeB, r.prof.pts, r.prof.W, roadKind(r.hw), shoulder(r) ? 0.85 : 0.5, 0, r.prof.hy, 0.04)
       if (shoulder(r)) strip(bridgeB, r.prof.pts, r.prof.LA, roadKind(r.hw), 0.5, 0, r.prof.hy, 0.07)
       if (!painted(r)) continue
@@ -650,5 +650,16 @@ export function paintTaxiways(L, taxis, runways, aprons) {
     }
   }
   hb.pwv = 0; L.taxiLine.pwv = 0
+}
+// Taxiway overpasses (overpass.js zones): the deck, ramps and piers like a road bridge, with the taxiway's centreline and double edge lines on top.
+export function paintTaxiOverpasses(b, zones) {
+  for (const { pts, hy, W } of zones) {
+    drawBridgeStructure(b, pts, W, W, hy)
+    strip(b, pts, W, 4, 0.5, 0, hy, 0.04)
+    strip(b, pts, 0.8, YELLOW, 0.5, 0.8, hy, 0.09)
+    const cl = cumLen(pts)
+    for (const side of [-1, 1]) for (const off of [10.5, 11.1]) paint(b, offsetLine(pts, side * off), cl, [[0, cl.at(-1)]], 0.3, YELLOW, 0, 12, hy, 0.09)
+    b.pwv = 0
+  }
 }
 function pip([x, z], r) { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) if ((r[i][1] > z) !== (r[j][1] > z) && x < ((r[j][0] - r[i][0]) * (z - r[i][1])) / (r[j][1] - r[i][1]) + r[i][0]) c = !c; return c }

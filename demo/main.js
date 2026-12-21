@@ -7,7 +7,8 @@ import { createLiveries } from './liveries.js'
 import { createPlaneLights } from './planelights.js'
 import { createTraffic } from './traffic.js'
 import { createGround } from './ground.js'
-import { paintRoads, paintRunway, paintTaxiways, mergeRunways } from './markings.js'
+import { buildOverpasses } from './overpass.js'
+import { paintRoads, paintRunway, paintTaxiways, paintTaxiOverpasses, mergeRunways } from './markings.js'
 import { createMiniMap, distanceKm } from './minimap.js'
 import buildTWA, { ORIGIN as TWA_AT, REPLACES as TWA_REPLACES, PRISMS as TWA_PRISMS } from './landmarks/twa.js'
 
@@ -483,7 +484,22 @@ const centroid = (r) => [r.reduce((s, p) => s + p[0], 0) / r.length, r.reduce((s
 const rand = (i) => { const x = Math.sin(i * 12.9898) * 43758.5453; return x - Math.floor(x) }
 
 // ---------------------------------------------------------------- the airport
-function buildAirport(ap, withGround = true, extra = null, land = null) {
+// The parts of a taxiway polyline that are on the ground (flat asphalt is not drawn under an overpass deck or its ramps)
+function groundPieces(p, overpass) {
+  const dense = []
+  for (let i = 0; i < p.length - 1; i++) {
+    const n = Math.max(1, Math.ceil(Math.hypot(p[i + 1][0] - p[i][0], p[i + 1][1] - p[i][1]) / 5))
+    for (let k = 0; k < n; k++) dense.push([p[i][0] + (p[i + 1][0] - p[i][0]) * k / n, p[i][1] + (p[i + 1][1] - p[i][1]) * k / n])
+  }
+  dense.push(p.at(-1))
+  if (!dense.some((q) => overpass.isElevated(q[0], q[1]))) return [p]
+  const out = []
+  let cur = []
+  for (const q of dense) { if (overpass.isElevated(q[0], q[1])) { if (cur.length > 1) out.push(cur); cur = [] } else cur.push(q) }
+  if (cur.length > 1) out.push(cur)
+  return out
+}
+function buildAirport(ap, withGround = true, extra = null, land = null, overpass = null) {
   const b = new Builder(), grp = new THREE.Group()
   // flat layers, bottom to top
   const L = { land: new Builder(), parking: new Builder(), road: new Builder(), apron: new Builder(), taxi: new Builder(), taxiLine: new Builder(), runway: new Builder(), runwayPaint: new Builder(), stand: new Builder() }
@@ -565,7 +581,8 @@ function buildAirport(ap, withGround = true, extra = null, land = null) {
   const runways = mergeRunways(ap.features)
   paintRoads(L.road, roads, b)
   for (const rw of runways) paintRunway(L, lights, rw)
-  paintTaxiways(L, taxis, runways, aprons)
+  paintTaxiways(L, overpass ? taxis.flatMap((p) => groundPieces(p, overpass)) : taxis, runways, aprons)
+  if (overpass) paintTaxiOverpasses(b, overpass.zones)
   // Where the map data stops: the buildings were fetched for a box and clipped to a circle (CLIP). Outside it the
   // land is empty, so a cloud bank covers it from just past the last buildings (bankSd > 0 = outside).
   const bx = [Infinity, Infinity, -Infinity, -Infinity]
@@ -873,7 +890,8 @@ const minimap = createMiniMap($('#minimap'), worldLand)
   worldMat.uniforms.uWaterBox.value.set(jWater.x0, jWater.z0, jWater.x1, jWater.z1)
 }
 
-const jfkWorld = buildAirport(jAp, true, jExtra, jLand)
+const jOverpass = buildOverpasses(jAp.features)
+const jfkWorld = buildAirport(jAp, true, jExtra, jLand, jOverpass)
 jfkWorld.userData.heightAt = () => 0
 let style = STYLES[params.get('style')] ? params.get('style') : 'sunrise'
 let liveriesLib = null, selected = null, down = null
