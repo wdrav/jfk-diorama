@@ -11,6 +11,7 @@ import { buildOverpasses } from './overpass.js'
 import { tidyRoads } from './roadnet.js'
 import { paintRoads, computeRoadHeights } from './roads.js'
 import { clearance, cutOpenings, walkwayBase } from './passages.js'
+import { createMotion, DELAY } from './motion.js'
 import { prepareRail, drawRail, createTrains } from './airtrain.js'
 import { createNightLights, lightRoads, lightAprons, lightTaxiways } from './nightlights.js'
 import { paintRunway, paintTaxiways, paintTaxiOverpasses, mergeRunways } from './markings.js'
@@ -780,6 +781,7 @@ function pitchFor(a, sp, vy) {
 }
 function createFleet(world, snap, ground) {
   const grp = new THREE.Group(), list = [], byHex = new Map()
+  const motion = ground ? createMotion(ground) : null, ease = THREE.MathUtils.smoothstep
   const fleet = { grp, list, byHex, lights: createPlaneLights(() => !!STYLES[style].night), live: false }
 
   // where report `a` puts the plane (parked ones snapped onto their stand), its velocity and heading
@@ -793,7 +795,8 @@ function createFleet(world, snap, ground) {
       a.track = track = (THREE.MathUtils.radToDeg(Math.atan2(stand.dir[0], -stand.dir[1])) + 360) % 360
       a.gs = 0; a.parked = true
     }
-    const g = ground?.plan(p, a, x, z, L, fleet.live) // on the pavement (or lined up with a runway): snapped, with the path it will follow
+    p.park = stand ? { x, z, dx: stand.dir[0], dz: stand.dir[1] } : null
+    const g = !fleet.live && ground?.plan(p, a, x, z, L, false) // on the pavement (or lined up with a runway): snapped, with the path it will follow
     if (g) { x = g.x; z = g.z; track = g.track }
     p.groundY = world.userData.heightAt(x, z)
     const y = a.ground ? p.groundY + (p.m.userData.livery?.clearance ?? L * 0.1) : a.alt_ft * 0.3048
@@ -811,6 +814,7 @@ function createFleet(world, snap, ground) {
   // Each plane's track since we started following it (or since serve.py did): flat [t, x, y, z, ground] per point (HS numbers),
   // oldest first, t on the page clock. A point is added per report if it moved >= 8 m, took off / landed, or HIST_BEAT s passed.
   function record(p, t) {
+    if (p.mo) return // live planes: trace()
     const h = p.hist, n = h.length, a = p.a, g = a.ground ? 1 : 0
     if (a.remembered || (n && t <= h[n - HS])) return
     let y = p.ref.y
@@ -818,6 +822,12 @@ function createFleet(world, snap, ground) {
     if (n && g === h[n - 1] && Math.hypot(h[n - 4] - p.ref.x, h[n - 2] - p.ref.z) < 8 && t - h[n - HS] < HIST_BEAT) return
     h.push(t, p.ref.x, y, p.ref.z, g)
     if (h.length > HIST_CAP * HS) p.hist = thin(h)
+  }
+  // the same for a live plane, from where it is drawn (so its trail is as smooth as its flight)
+  function trace(p, t) {
+    const h = p.hist, n = h.length, q = p.m.position, g = p.mo.y > 0 ? 0 : 1
+    if (n && (t - h[n - HS] < 2 && g === h[n - 1] || Math.hypot(h[n - 4] - q.x, h[n - 2] - q.z) < 8 && g === h[n - 1] && t - h[n - HS] < HIST_BEAT)) return
+    h.push(t, q.x, q.y, q.z, g); if (h.length > HIST_CAP * HS) p.hist = thin(h)
   }
   // over the cap: halve the density of the older half (keeping the start and every take-off / landing), never the start of the track
   function thin(h) {
@@ -834,8 +844,8 @@ function createFleet(world, snap, ground) {
   const stash = new Map(), lost = new Map() // tracks of planes we haven't seen yet / have just lost (hex -> track, [track, time lost])
   fleet.mergeTracks = (tr, epoch) => {
     for (const [hex, pts] of Object.entries(tr)) {
-      const p = byHex.get(hex), t1 = p?.hist.length ? p.hist[0] : Infinity, h = []
-      for (const [t, x, z, alt, g] of pts) if (t - epoch < t1 - 1) h.push(t - epoch, x, g ? 0 : alt * 0.3048, z, g)
+      const p = byHex.get(hex), t1 = p?.hist.length ? p.hist[0] : performance.now() / 1000 - DELAY, h = []
+      for (const [t, x, z, alt, g] of pts) if (t - epoch < t1 - 1) h.push(t - epoch, x, g ? 0 : Math.max(0, alt - (motion?.base() ?? 0)) * 0.3048, z, g)
       if (p) p.hist = h.concat(p.hist); else stash.set(hex, h)
     }
   }
@@ -844,11 +854,13 @@ function createFleet(world, snap, ground) {
     const el = document.createElement('div'); el.className = cls(a); el.textContent = label(a); labelsEl.appendChild(el)
     const p = { m, el, a, ref: new THREE.Vector3(), v: new THREE.Vector3(), corr: new THREE.Vector3(), tRef, tCorr: 0, lastSeen: tRef }
     m.userData.ac = a
+    if (fleet.live && motion) { p.mo = motion.create(); p.gear = !!a.ground }
     const old = lost.get(a.hex); lost.delete(a.hex)
     p.hist = old && tRef - old[1] < LOST_KEEP ? old[0] : stash.get(a.hex) || []; stash.delete(a.hex)
-    place(p, a); record(p, tRef)
+    place(p, a); if (p.mo) news(p, a, tRef); record(p, tRef)
     if (params.has('seedtrail') && !a.ground) seedHistory(p, tRef) // DEBUG: fake a past track so headless shots have a trail
     m.position.copy(p.ref); m.rotation.y = p.yaw; m.rotation.z = p.pitch
+    if (p.mo) fleet.position(p, performance.now() / 1000, m.position)
     list.push(p); byHex.set(a.hex, p); grp.add(m); castShadow(p, grp); fleet.lights.attach(p) // after the shadow clone, which would copy the light points
     if (liveriesLib) paintPlane(p, fleet, liveriesLib)
     return p
@@ -860,7 +872,19 @@ function createFleet(world, snap, ground) {
     for (const [k, v] of lost) if (performance.now() / 1000 - v[1] > LOST_KEEP) lost.delete(k)
   }
   // a fresh report for a plane we already have: glide to it
+  function news(p, a, tRef) { // a report for a live plane (motion.js); p.d: the plane as it is drawn, for its lights, label and panel
+    motion.report(p.mo, a.remembered ? { ...a, ground: true, gs: 0 } : a, tRef, p.park)
+    p.d = { ...a, ...(p.d && { ground: p.d.ground, gs: p.d.gs, alt_ft: p.d.alt_ft, vs: p.d.vs }) }
+  }
   function update(p, a, tRef, now) {
+    if (p.mo) {
+      const oldKey = `${p.a.cs}|${p.a.type}|${p.a.reg}`
+      p.a = a; p.m.userData.ac = a; p.tRef = tRef; p.lastSeen = now; place(p, a); news(p, a, tRef)
+      if (p.el.textContent !== label(a)) p.el.textContent = label(a)
+      if (!p.el.classList.contains('hover') && p.el.className !== cls(a)) p.el.className = cls(a)
+      if (`${a.cs}|${a.type}|${a.reg}` !== oldKey && liveriesLib) paintPlane(p, fleet, liveriesLib)
+      return
+    }
     const was = p.m.position.clone(), oldKey = `${p.a.cs}|${p.a.type}|${p.a.reg}`
     p.a = a; p.m.userData.ac = a; p.tRef = tRef; p.lastSeen = now
     place(p, a); record(p, tRef)
@@ -873,24 +897,43 @@ function createFleet(world, snap, ground) {
     if (!p.el.classList.contains('hover') && p.el.className !== cls(a)) p.el.className = cls(a)
     if (`${a.cs}|${a.type}|${a.reg}` !== oldKey && liveriesLib) paintPlane(p, fleet, liveriesLib) // callsign or type arrived late
   }
+  let clock = Infinity // page clock minus server clock
+  /** After the tab was hidden: forget where planes were heading. */
+  fleet.resync = () => { for (const p of list) if (p.mo) p.mo = motion.create() }
   /** Merge a feed response: update known planes, add new ones, drop those not heard from for a while. */
   fleet.ingest = (data, live) => {
     const now = performance.now() / 1000, seen = new Set()
+    if (live && !fleet.live) for (const p of [...list]) remove(p) // from the snapshot to the live feed: start clean
     fleet.live = live // before place(): the ground prediction depends on it
+    // The reply says when it was captured; a cached one can be seconds old. The quickest reply so far tells how the server's clock relates to ours.
+    if (live) clock = Math.min(clock + 0.006, now - (data.captured || Infinity))
     for (const a of data.aircraft) {
-      const tRef = live ? now - (a.age || 0) : now
+      const tRef = live ? (Number.isFinite(clock) ? data.captured + clock : now) - (a.age || 0) : now
       seen.add(a.hex)
       const p = byHex.get(a.hex)
       if (p) update(p, a, tRef, now)
       else add(a, tRef)
     }
-    for (const p of [...list]) if (!seen.has(p.a.hex) && now - p.lastSeen > 20) remove(p)
+    for (const p of [...list]) if (!seen.has(p.a.hex) && now - p.lastSeen > (p.mo ? 20 + DELAY : 20)) remove(p)
     fleet.live = live; fleet.data = data; fleet.updated = now
     fleet.onIngest?.()
   }
   /** Where a plane is drawn now: its report, flown on (looping every 2 min for a snapshot), plus the fading gap. */
   const dtOf = (p, now) => (fleet.live ? Math.min(now - p.tRef, MAX_GLIDE) : (now - p.tRef) % 120)
   fleet.position = (p, now, out) => {
+    if (p.mo) {
+      const m = p.mo; motion.step(m, now); if (!m.K.length) return out
+      const lift = ground.lift(m.x, m.z), clear = p.m.userData.livery?.clearance ?? dims(p.a.type, p.a.cat)[0] * 0.1
+      if (p.clear === undefined || !p.gear) p.clear ??= clear; else p.clear += (clear - p.clear) * (m.y > 0 ? 0.02 : 0.2) // standing on its wheels
+      p.groundY = world.userData.heightAt(m.x, m.z)
+      out.set(m.x, p.groundY + p.clear + m.y + (lift ? lift * (1 - ease(m.y, 0, 12)) : 0), m.z); p.yaw = m.yaw; p.pitch = m.pitch
+      const d = p.d; d.ground = !(m.y > 0); d.gs = m.v / 0.5144; d.vs = m.vy / 0.00508; d.alt_ft = m.y / 0.3048
+      // wheels: down on the ground and below ~450 m on the way in, up from ~60 m on the way out (swapping models at touchdown made the plane jump)
+      const gear = m.y <= 0 || (m.vy < -0.5 ? m.y < 450 : m.vy > 0.5 ? m.y < 60 : p.gear)
+      if (gear !== p.gear && (m.y > 0 || gear)) { p.gear = gear; if (liveriesLib) paintPlane(p, fleet, liveriesLib) }
+      trace(p, now - DELAY)
+      return out
+    }
     const dt = dtOf(p, now), k = Math.exp(-(now - p.tCorr) / 0.8)
     if (p.g?.n) { ground.at(p, Math.max(0, dt), k > 0.001 ? k : 0, out); return out } // taxiing / rolling: along the pavement
     out.copy(p.ref).addScaledVector(p.v, Math.max(0, dt))
@@ -909,10 +952,10 @@ function castShadow(p, grp) {
 
 // Swap a plane's procedural model for its airline's real paint on its measured type.
 async function paintPlane(p, fleet, liveries) {
-  const key = `${p.a.cs}|${p.a.type}|${p.a.reg}|${p.a.ground}`
+  const key = `${p.a.cs}|${p.a.type}|${p.a.reg}|${p.mo ? p.gear : p.a.ground}`
   if (p.painted === key) return
   p.painted = key
-  const m = await liveries.model(p.a).catch((e) => { console.warn('livery', p.a.cs, e); return null })
+  const m = await liveries.model(p.mo ? { ...p.a, ground: p.gear } : p.a).catch((e) => { console.warn('livery', p.a.cs, e); return null })
   if (!m || p.painted !== key || !fleet.list.includes(p)) return
   if (renderer.extensions.has('KHR_parallel_shader_compile')) await renderer.compileAsync(m, camera, scene) // compile off-thread
   else renderer.compile(m, camera, scene)
@@ -1014,7 +1057,7 @@ async function poll() {
   }
   setTimeout(poll, poll.fails > 3 ? 30000 : POLL_MS)
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden && poll.paused) { poll.paused = false; poll() } })
+document.addEventListener('visibilitychange', () => { if (!document.hidden && poll.paused) { poll.paused = false; fleet.resync(); poll() } })
 // Tracks so far, from the server's memory, so a reload doesn't lose them. Optional: no endpoint (static hosting) -> we just record from now.
 async function loadTracks() {
   try {
@@ -1089,7 +1132,7 @@ function meta() {
     ? `<span class="live">● Live</span> · updated ${ago < 2 ? 'just now' : ago + ' s ago'}${poll.fails ? ' · reconnecting…' : ''}`
     : `Snapshot from ${new Date(d.captured * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })} (live feed unavailable), looping`
   $('#meta').innerHTML = `${status}<br>${n} aircraft (${air} airborne, ${n - air} on the ground${ghosts ? `, ${ghosts} remembered` : ''})<br>` +
-    (fleet.live ? '<span class="note">Many planes switch their transponder off at the gate. Faded labels are planes last heard parked there; gates fill in as planes arrive.</span><br>' : '') +
+    (fleet.live ? `<span class="note">Planes are drawn ${DELAY} s behind live, so they can move smoothly.</span><br>` + '<span class="note">Many planes switch their transponder off at the gate. Faded labels are planes last heard parked there; gates fill in as planes arrive.</span><br>' : '') +
     `Aircraft: <a href="https://adsb.fi">adsb.fi</a> + <a href="https://adsb.lol">adsb.lol</a> · Routes: <a href="https://www.adsbdb.com">adsbdb</a> · Liveries: <a href="https://github.com/majonesmax/open-liveries">Open Liveries</a> · Cars: <a href="https://kenney.nl/assets/car-kit">Kenney</a> (CC0) · Map © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors · Water: <a href="https://registry.opendata.aws/terrain-tiles/">AWS Terrain Tiles</a>` +
     `<br><span class="note">Inspired by <a href="https://tinysfo.com">Tiny SFO</a> by <a href="https://eliot.sh">Eliot Hertenstein</a> (<a href="https://twitter.com/eiioth">@eiioth</a>)</span>`
 }
@@ -1244,7 +1287,7 @@ const dur = (sec) => { const m = Math.max(1, Math.round(sec / 60)); return m < 6
 // ground speed (floored at climb-out speeds, 430+ kt if it is still far off), plus up to 6 min of approach. A route that doesn't fit where the plane
 // is (more than 25% + 50 km longer than the great circle via it) is stale, and then nothing is shown.
 function etaLine(p, r) {
-  const a = p.a, h = p.hist, now = performance.now() / 1000, n = h.length
+  const a = p.d ?? p.a, h = p.hist, now = performance.now() / 1000, n = h.length
   if (a.ground) {
     for (let i = n - HS; i > 0; i -= HS) if (h[i + 4] && !h[i - 1]) return `Landed ~${dur(now - h[i])} ago` // the first ground point after the last airborne one
     return a.parked ? 'At the gate' : (a.gs || 0) >= 3 ? 'Taxiing' : 'On the ground'
@@ -1263,7 +1306,7 @@ function etaLine(p, r) {
 function refreshPanel() {
   const sel = selected?.p, fx = $('#fx')
   if (!sel || !fx) return
-  const a = sel.a, vs = a.vs || 0
+  const a = sel.d ?? sel.a, vs = a.vs || 0
   const where = a.remembered ? `Parked · last heard ${Math.round(a.age / 60)} min ago` : a.ground ? 'On the ground'
     : Math.round(a.alt_ft).toLocaleString() + ' ft' + (vs > 300 ? ' ↑' : vs < -300 ? ' ↓' : '')
   fx.textContent = `${where} · ${Math.round(a.gs || 0)} kt · feed ${a.feed}`
@@ -1399,8 +1442,8 @@ function updateTrails(now, nowS) {
     trails.ambT = now; amb.clear()
     for (const p of fleet.list) {
       const h = p.hist, c = p.m.position
-      if (p.a.ground || p.a.remembered || p === selected?.p || !h.length) continue
-      const t0 = (fleet.live ? nowS : p.tRef) - TRAIL_WIN
+      if ((p.d ?? p.a).ground || p.a.remembered || p === selected?.p || !h.length) continue
+      const t0 = (fleet.live ? nowS - DELAY : p.tRef) - TRAIL_WIN
       let i = h.length - HS; while (i > 0 && h[i - HS] >= t0) i -= HS // newest first: only the last ~75 s are walked
       i = Math.max(0, i - HS)
       let px = 0, py = 0, pz = 0, pa = 0, have = false
@@ -1429,7 +1472,7 @@ function updateTrails(now, nowS) {
   }
   solid.n = trails.solidBody
   const L = trails.solidLast
-  if (L) solid.seg(L[0], L[1], L[2], c.x, sel.a.ground ? floorAt(c.x, c.z) : Math.max(c.y, floorAt(c.x, c.z)), c.z, L[3], trailFade(c.x, c.z))
+  if (L) solid.seg(L[0], L[1], L[2], c.x, (sel.d ?? sel.a).ground ? floorAt(c.x, c.z) : Math.max(c.y, floorAt(c.x, c.z)), c.z, L[3], trailFade(c.x, c.z))
   solid.done()
 }
 function frame(now) {
@@ -1463,7 +1506,7 @@ function frame(now) {
   clouds.mesh.visible = !off.has('clouds'); sky.visible = !off.has('sky')
   clouds.shadowsFor(S.sun, S.shadow, worldMat.uniforms.uShadows.value)
 
-  // aircraft: dead reckoning between reports (fleet.position), a minimum on-screen size, labels
+  // aircraft: live ones fly planned legs (motion.js), a snapshot's by dead reckoning (fleet.position), a minimum on-screen size, labels
   const H = innerHeight, nowS = now / 1000
   const tanF = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))
   fleet.lights.tick((now - t0) / 1000, (pixel > 1 ? rtPixel : rtSmooth).height)
@@ -1471,10 +1514,13 @@ function frame(now) {
   traffic.tick(now, camera, S, (pixel > 1 ? rtPixel : rtSmooth).height)
   fleet.list.forEach((p) => {
     fleet.position(p, nowS, p.m.position)
+    if (p.mo) { p.m.rotation.y = p.yaw; p.m.rotation.z = p.pitch }
+    else {
     let dy = p.yaw - p.m.rotation.y; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); p.m.rotation.y += dy * 0.08 // turn smoothly
     p.m.rotation.z += ((p.pitch || 0) - p.m.rotation.z) * 0.05 // pitch up / down smoothly
+    }
     const d = camera.position.distanceTo(p.m.position), size = Math.max(p.m.userData.size, 28)
-    const minPx = p.a.ground ? 14 : 20
+    const minPx = p.mo ? 14 + 6 * THREE.MathUtils.smoothstep(p.mo.y, 0, 90) : p.a.ground ? 14 : 20
     p.m.scale.setScalar(Math.max(1, (minPx * d * 2 * tanF) / (H * size)))
     if (!p.spin) { p.spin = []; p.m.traverse((o) => o.userData.spin && p.spin.push(o)) } // rotors, found once per model
     for (const o of p.spin) o.rotation.y += 0.5
@@ -1489,7 +1535,7 @@ function frame(now) {
       }
     }
     tmp.copy(p.m.position).project(camera)
-    const show = !p.a.ground || d < 2500
+    const show = !(p.d ?? p.a).ground || d < 2500
     if (show && tmp.z < 1 && Math.abs(tmp.x) < 1.05 && Math.abs(tmp.y) < 1.05) {
       p.el.style.display = 'block'
       p.el.style.left = `${(tmp.x + 1) / 2 * innerWidth}px`; p.el.style.top = `${(1 - tmp.y) / 2 * H}px`

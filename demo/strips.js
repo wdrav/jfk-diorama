@@ -4,6 +4,7 @@
 // shimmers nor costs anything when zoomed out. Points are [x, z] metres (x east, z south). "right" = right of travel.
 const hyp = Math.hypot
 export const WHITE = 10, YELLOW = 7 // palette kinds
+export const LAMP = { street: [1, 0.74, 0.42], flood: [0.92, 0.96, 1], blue: [0.22, 0.42, 1], green: [0.2, 1, 0.45], red: [1, 0.16, 0.1], white: [1, 0.95, 0.82], amber: [1, 0.66, 0.2] } // lamp colours at night (nightlights.js)
 
 // ---------------------------------------------------------------- polylines
 export function clean(pts, min = 0.05) {

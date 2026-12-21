@@ -301,5 +301,29 @@ export function createGround(features, overpass = null) {
     corr.set(wx - bx, wy - p.ref.y - lift(bx, bz), wz - bz)
     return true
   }
-  return { plan, at, blend, nearest, nodes: nodeX.length, edges: E, runways: rws }
+  // ------------------------------------------------------------ for motion.js
+  // the point on the pavement's centreline a moving plane is really at, or null
+  function snap(x, z, dx, dz) { return nearest(x, z, dx, dz, 16) ? [M.qx, M.qz] : null }
+  // the way along the pavement from one point to another (the corners in between), or null if there is none about as short as a plane would take
+  function route(x0, z0, x1, z1) {
+    if (!nearest(x0, z0, null, null, 20)) return null
+    const e0 = M.e, s0 = M.s
+    if (!nearest(x1, z1, null, null, 20)) return null
+    const e1 = M.e, s1 = M.s, max = hyp(x1 - x0, z1 - z0) * 1.6 + 60
+    if (e0 === e1) return []
+    const D = new Map(), from = new Map(), open = [[s0, na[e0]], [elen[e0] - s0, nb[e0]]]
+    for (const [d, n] of open) D.set(n, d)
+    let best = null, bd = max
+    while (open.length) {
+      let k = 0; for (let i = 1; i < open.length; i++) if (open[i][0] < open[k][0]) k = i
+      const [d, n] = open.splice(k, 1)[0]; if (d > D.get(n) || d >= bd) continue
+      if (n === na[e1] && d + s1 < bd) { bd = d + s1; best = n }
+      if (n === nb[e1] && d + elen[e1] - s1 < bd) { bd = d + elen[e1] - s1; best = n }
+      for (let q = adjOff[n]; q < adjOff[n + 1]; q++) { const c = adj[q], o = na[c] === n ? nb[c] : na[c], v = d + elen[c]; if (v < bd && v < (D.get(o) ?? Infinity)) { D.set(o, v); from.set(o, n); open.push([v, o]) } }
+    }
+    if (best === null) return null
+    const out = []; for (let n = best; n !== undefined; n = from.get(n)) out.unshift([nodeX[n], nodeZ[n]])
+    return out
+  }
+  return { plan, at, blend, nearest, snap, route, lift, nodes: nodeX.length, edges: E, runways: rws }
 }

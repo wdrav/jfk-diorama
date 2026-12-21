@@ -161,12 +161,12 @@ export function createPlaneLights(isNight) {
   return {
     attach(p, livery) {
       p.lights?.removeFromParent()
-      const a = p.a, key = livery ? `${livery.userData.scheme}|${a.type}|${!!a.ground}` : `${a.type}|${a.cat}`
+      const a = p.a, key = livery ? `${livery.userData.scheme}|${a.type}|${p.mo ? p.gear : !!a.ground}` : `${a.type}|${a.cat}`
       if (!cache.has(key)) cache.set(key, livery ? liveryGeometry(livery, a.type, a.cat) : proceduralGeometry(a.type, a.cat))
       const pts = new THREE.Points(cache.get(key), mat), seed = Math.random()
       pts.userData.nightOnly = true; pts.visible = isNight(); pts.renderOrder = 5
       pts.onBeforeRender = () => { // this plane's state -> shared uniforms
-        const q = p.a, gs = q.gs || 0, air = !q.ground, moving = !air && gs > 3, run = !air && gs >= 35, low = air && q.alt_ft < 3000
+        const q = p.d ?? p.a, gs = q.gs || 0, air = !q.ground, moving = !air && gs > 3, run = !air && gs >= 35, low = air && q.alt_ft < 3000
         mat.uniforms.uS.value.set(air || moving ? 1 : 0, air || run ? 1 : 0, low || run ? 1 : 0, low || (!air && gs > 5) ? 1 : 0)
         mat.uniforms.uW.value.set(air || moving ? 1 : q.remembered ? 0.45 : 0.7, seed); mat.uniformsNeedUpdate = true
       }

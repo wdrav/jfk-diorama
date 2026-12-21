@@ -1,8 +1,7 @@
 // Runway and taxiway surfaces with their painted markings, as flat geometry (no images). Palette kinds: 3 runway asphalt,
 // 4 taxiway asphalt, 7 yellow paint, 10 white paint. Points are [x, z] metres (x east, z south).
-import { WHITE, YELLOW, clean, cumLen, offsetLine, strip, disc, pointAt, visible, paint } from './strips.js'
+import { LAMP, WHITE, YELLOW, clean, cumLen, offsetLine, strip, disc, pointAt, visible, paint } from './strips.js'
 import { drawBridgeStructure } from './roads.js'
-import { LAMP } from './nightlights.js'
 
 const hyp = Math.hypot
 // ---------------------------------------------------------------- runways

@@ -1,8 +1,9 @@
 // The airport's fixed lights. Lamps are one Points object (coloured dots, sized from their real distance); the light they throw
 // on the ground is baked once into a small map that the world shader adds at night, so 3,000 lamps cost one texture lookup.
 import * as THREE from 'three'
+import { LAMP } from './strips.js'
 
-export const LAMP = { street: [1, 0.74, 0.42], flood: [0.92, 0.96, 1], blue: [0.22, 0.42, 1], green: [0.2, 1, 0.45], red: [1, 0.16, 0.1], white: [1, 0.95, 0.82], amber: [1, 0.66, 0.2] }
+export { LAMP }
 const HALF = 2600, SIZE = 2048 // the map covers +-HALF metres
 
 export function createNightLights() {
