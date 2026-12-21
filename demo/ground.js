@@ -33,7 +33,8 @@ const segDist = (px, pz, ax, az, bx, bz) => {
 }
 const headingDeg = (dx, dz) => (Math.atan2(dx, -dz) / D2R + 360) % 360
 
-export function createGround(features) {
+export function createGround(features, overpass = null) {
+  const lift = overpass ? overpass.heightAt : () => 0
   // ------------------------------------------------------------ build
   const rws = mergeRunways(features)
   const tax = features.filter((f) => f.k === 'taxiway' && f.p.length > 1).map((f) => f.p)
@@ -280,7 +281,7 @@ export function createGround(features) {
     let s = travel(g, dt) + g.cs * k
     s = Math.max(-60, Math.min(s, g.pts[3 * g.n - 1] + 20))
     sample(g, s)
-    out.set(S.x + p.corr.x * k, p.ref.y + p.corr.y * k, S.z + p.corr.z * k)
+    out.set(S.x + p.corr.x * k, p.ref.y + lift(S.x, S.z) + p.corr.y * k, S.z + p.corr.z * k)
     p.yaw = S.yaw
   }
   // a new report: where on the new path the drawn plane (wx, wz) is, as an offset in distance plus a sideways gap. False if it is far from it
@@ -297,7 +298,7 @@ export function createGround(features) {
     }
     if (bd > 80) return false
     g.cs = Math.max(-400, Math.min(400, bs - travel(g, dt)))
-    corr.set(wx - bx, wy - p.ref.y, wz - bz)
+    corr.set(wx - bx, wy - p.ref.y - lift(bx, bz), wz - bz)
     return true
   }
   return { plan, at, blend, nearest, nodes: nodeX.length, edges: E, runways: rws }

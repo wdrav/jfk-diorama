@@ -895,7 +895,7 @@ const jfkWorld = buildAirport(jAp, true, jExtra, jLand, jOverpass)
 jfkWorld.userData.heightAt = () => 0
 let style = STYLES[params.get('style')] ? params.get('style') : 'sunrise'
 let liveriesLib = null, selected = null, down = null
-const fleet = createFleet(jfkWorld, standSnapper(jAp, jExtra), createGround(jAp.features))
+const fleet = createFleet(jfkWorld, standSnapper(jAp, jExtra), createGround(jAp.features, jOverpass))
 if (params.has('debug')) window.__fleet = fleet
 jfkWorld.add(fleet.grp)
 const traffic = createTraffic(jfkWorld, jExtra.features, jAp.features); jfkWorld.add(traffic.grp)
