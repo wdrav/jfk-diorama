@@ -49,8 +49,10 @@ work is no longer part of the page.
   pixel-size slider, Tilt-shift diorama, Low-poly sunrise, Night lights, and Blueprint.
 - **Built from OpenStreetMap.** Runways, taxiways, aprons, terminals and hangars, 146 jet bridges, and the 84.9 m
   control tower. Window grids are drawn in the shader and light up at night. Terminal name signs are included.
-- **Real road and runway markings.** `demo/markings.js` draws highways with shoulders, lane dividers (3 m dash, 9 m gap),
-  edge lines and yellow centre lines per the OSM lane count, with round joins and no paint inside junctions. Runways get
+- **A tidy road network.** `demo/roadnet.js` cleans up the OSM roads (prunes stubs, closes map gaps, rounds corners) and
+  `demo/roads.js` draws them as one surface: kerbs, lane paint that stops at junctions, ramps that peel off side by side, and
+  decks on piers whose parapets open where roads merge.
+- **Real runway markings.** `demo/markings.js`: runways get
   FAA-style threshold stripes, block-glyph designators (facing the landing direction), aiming-point and touchdown-zone bars,
   side stripes and centreline dashes. Taxiways get mitred joins, double yellow edge lines, and hold-short markings where they
   meet a runway. The paint is geometry; the shader fades thin lines out by distance so nothing shimmers.
@@ -125,7 +127,10 @@ demo/                  The web app (static files)
   main.js              Scene, styles (STYLES), shaders, fleet, camera, controls
   aircraft.js          Procedural aircraft models (fallback)
   planelights.js       Night-mode aircraft lights (nav, strobes, beacons, windows)
-  traffic.js           Cars: road graph, lane-following simulation, instanced rendering, night lights
+  roadnet.js           Tidies the OSM road network (used by both roads.js and traffic.js)
+  roads.js             Road heights, lanes and the drawn road surface; strips.js has the shared drawing helpers
+  nightlights.js       Street lamps, gate floodlights, taxiway and runway lights, and the light they throw on the ground
+  traffic.js           Cars: road graph, errands (a terminal kerb, then out), lane following, instanced rendering
   models/cars/         Baked car models (cars.bin + cars.json, about 210 KB) and Kenney's licence
   liveries.js          Open Liveries loader and model builder
   clouds.js            Cloud bank and drifting clouds
@@ -133,6 +138,7 @@ demo/                  The web app (static files)
   data/                Baked OSM, land cover, water and snapshot JSON
   ol -> ../vendor/open-liveries   (symlink)
 scripts/
+  check/               Checks: roads.mjs, landmarks.mjs (data only); traffic.mjs, fps.mjs, flyover.mjs (dev server + Chrome)
   serve.py             Static server + /api/live + parked-plane memory
   fetch_data.py        Data baking (OSM, terrain, plane snapshot)
   bake_cars.py         Bakes Kenney's Car Kit into models/cars/ (palette colours become vertex colours)
@@ -155,7 +161,7 @@ docs/images/           README images
   (scheme, shape) and clones it per aircraft. Models are painted one plane at a time, nearest first, to keep
   start-up smooth.
 - **Traffic.** `traffic.js` builds a directed graph from the road ways' shared OSM node ids (a way is cut at every
-  junction), with one polyline per lane from `laneOffsets()` and `offsetLine()` in `markings.js`, so cars sit in
+  junction), with one polyline per lane from `laneOffsets()` and `offsetLine()` in `roads.js`, so cars sit in
   the painted lanes. Each car follows the one ahead with the Intelligent Driver Model (so cars in a lane never
   overlap), slows for sharp turns, and picks the next road at a junction by how straight it is and how well the class
   matches. Cars are kept in typed arrays and in one linked list per lane. The simulation runs at 30 Hz; cars
@@ -212,6 +218,10 @@ npx wrangler deploy                   # publish to https://jfk-diorama.<your-sub
 
 For your own domain: add it to your Cloudflare account (or buy it through Cloudflare Registrar), then uncomment the
 `routes` line in `wrangler.jsonc` with your domain and run `npx wrangler deploy` again.
+
+**Outage alert:** every 5 minutes the Worker checks that the relay is delivering (`GET /api/health` shows the same check). After two
+failed checks it sends one message to `ALERT_URL`, a Worker secret holding an [ntfy.sh](https://ntfy.sh) topic URL, and another when data is
+back. Set it with `npx wrangler secret put ALERT_URL`, and subscribe to the topic in the ntfy app. Keep the topic name private.
 
 **Costs:** each open tab polls `/api/live` every 3 s, about 1,200 requests an hour, and the relay adds ~29k pushes a day. The Workers free plan allows
 100,000 requests a day (roughly 60 viewer-hours); the $5/month paid plan allows 10 million a month.

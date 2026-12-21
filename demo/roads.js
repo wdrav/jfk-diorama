@@ -358,7 +358,7 @@ function corners(b, p, arms, grow, kind, shade) {
 }
 
 const ASPHALT = 3, KERB = 12
-/** Draws tidied roads (roadnet.js): b = the flat road layer, bridgeB = the 3D builder for everything off the ground. Sets r.prof, which traffic.js drives on. */
+/** Draws tidied roads (roadnet.js): b = the flat road layer, bridgeB = the 3D builder for everything off the ground. Sets r.prof, which traffic.js drives on. Returns the overlap test (coverage). */
 export function paintRoads(b, roads, bridgeB) {
   computeRoadHeights(roads)
   const isElev = (r) => r.hy.some((v) => v > 0.05), kerbOf = (r) => (rankOf(r.hw) || r.nl > 1 ? 0.75 : 0.5)
@@ -442,4 +442,5 @@ export function paintRoads(b, roads, bridgeB) {
     if (painted(r)) paintWay(bridgeB, r, true, 0.09)
   }
   bridgeB.pwv = 0
+  return covered
 }

@@ -10,6 +10,7 @@ import { createGround } from './ground.js'
 import { buildOverpasses } from './overpass.js'
 import { tidyRoads } from './roadnet.js'
 import { paintRoads } from './roads.js'
+import { createNightLights, lightRoads, lightAprons, lightTaxiways } from './nightlights.js'
 import { paintRunway, paintTaxiways, paintTaxiOverpasses, mergeRunways } from './markings.js'
 import { createMiniMap, distanceKm } from './minimap.js'
 import { activeLandmarks, placedShaded, SIGNS } from './landmarks/index.js'
@@ -34,11 +35,11 @@ const STYLES = {
     trail: { sel: '#e8552b', amb: '#fff6ec', ambA: 0.4 },
     // land cover (slots 15-21): grass, scrub, park, trees, marsh, sand/bare, built-up land
     land: ['#c3c595', '#adb084', '#b9c38f', '#949d76', '#b6b598', '#ecd5b0', '#dcc6b6'],
-    pal: ['#d4cba4', '#f5e2cc', '#e3a991', '#4a4753', '#656270', '#908d9d', '#fbf0e2', '#f2c14e', '#000', '#9fb0d2', '#fff8ef', '#b4c0e2', '#dcd6de', '#f3f5fa', '#aab8d0'],
+    pal: ['#d4cba4', '#f5e2cc', '#dbb7a3', '#4a4753', '#656270', '#908d9d', '#fbf0e2', '#f2c14e', '#000', '#9fb0d2', '#fff8ef', '#b4c0e2', '#dcd6de', '#f3f5fa', '#aab8d0'],
     ter: ['#d9b98c', '#b8a37a', '#7d8a6a', '#8a7f7a', '#fff3ea'],
     sun: [0.85, 0.3, 0.3], sunCol: ['#ffc98f', 0.7], amb: ['#d6c9e2', 0.95], glow: '#ffd9a8',
     cloud: { lit: '#fff0e0', shade: '#b993a6', alpha: 1, bands: 3 }, shadow: 0.14, cast: { color: '#4b3b6e', opacity: 0.3 },
-    post: { pixel: 1, posterize: 0, dither: 0, tilt: 1, sat: 1.15, vignette: 0.3 },
+    post: { pixel: 1, posterize: 0, dither: 0, tilt: 1, sat: 1.15, vignette: 0.26 },
   },
   pixel: {
     label: 'Tiny pixel', fov: 22, sky: '#a9cbd6', fog: '#c6dbe1', fogMul: 1.2,
@@ -68,13 +69,13 @@ const STYLES = {
     post: { pixel: 1, posterize: 0, dither: 0, tilt: 0, sat: 1.1, vignette: 0.2 },
   },
   night: {
-    label: 'Night lights', fov: 35, sky: '#101a33', fog: '#101a33', fogMul: 1, night: 1,
+    label: 'Night lights', fov: 24, sky: '#101a33', fog: '#101a33', fogMul: 1, night: 1,
     trail: { sel: '#ffd27a', amb: '#8fa6d8', ambA: 0.45 },
     land: ['#131f27', '#121c25', '#14212a', '#0f1a22', '#121c2a', '#1d2436', '#1b2233'],
-    pal: ['#121a2a', '#35436a', '#2d3a60', '#1b2132', '#2d364b', '#45536f', '#6a7ba8', '#6b5a2a', '#000', '#22324f', '#5a6378', '#070d1a', '#2b3348', '#b4c4f0', '#5a6aa0'], cloud: { lit: '#4b5679', shade: '#161d33', up: '#4a3424', alpha: 0.9 }, shadow: 0,
+    pal: ['#141c2c', '#2c3757', '#1f2943', '#20263a', '#272f45', '#333d55', '#49567c', '#8a6f2c', '#000', '#22324f', '#7d869a', '#070d1a', '#323b54', '#566390', '#3f4c74'], cloud: { lit: '#4b5679', shade: '#161d33', up: '#4a3424', alpha: 0.9 }, shadow: 0,
     ter: ['#1a2238', '#1b2236', '#151c2e', '#232a3b', '#6a7894'],
     sun: [0.3, 0.6, -0.4], sunCol: ['#6f86b8', 0.35], amb: ['#2a3a66', 0.6],
-    post: { pixel: 1, posterize: 0, dither: 0, tilt: 0, sat: 1.1, vignette: 0.45 },
+    post: { pixel: 1, posterize: 0, dither: 0, tilt: 0.7, sat: 1.12, vignette: 0.4 },
   },
   blueprint: {
     label: 'Blueprint', fov: 30, sky: '#0f3a6b', fog: '#0f3a6b', fogMul: 0.6, blue: 1, line: '#cfe8ff',
@@ -121,6 +122,7 @@ const worldMat = new THREE.ShaderMaterial({
     uUrban: { value: null }, uUrbanBox: { value: new THREE.Vector4(0, 0, 1, 1) },     // building density -> built-up ground
     uBank: { value: new THREE.Vector4(-1e6, -1e6, 1e6, 1e6) }, uBankR: { value: 1e6 }, // where the map data stops
     uFloor: { value: new THREE.Color() }, uFloorOn: { value: 0 },                       // beyond it: the top of the cloud bank
+    uGlow: { value: null }, uGlowHalf: { value: 1 },                                    // the lamps' light on the ground (nightlights.js)
     uShadows: { value: Array.from({ length: MAX_SHADOWS }, () => new THREE.Vector4()) },
     uWater: { value: null }, uWaterOn: { value: 0 }, uWaterBox: { value: new THREE.Vector4() },
     uTer: { value: Array.from({ length: 5 }, () => new THREE.Color()) },
@@ -137,7 +139,7 @@ const worldMat = new THREE.ShaderMaterial({
       gl_Position = projectionMatrix * viewMatrix * w;
     }`,
   fragmentShader: /* glsl */ `
-    uniform sampler2D uUrban; uniform vec4 uUrbanBox; uniform vec4 uBank; uniform float uBankR; uniform vec3 uFloor; uniform float uFloorOn;
+    uniform sampler2D uGlow; uniform float uGlowHalf; uniform sampler2D uUrban; uniform vec4 uUrbanBox; uniform vec4 uBank; uniform float uBankR; uniform vec3 uFloor; uniform float uFloorOn;
     uniform vec4 uShadows[${MAX_SHADOWS}]; uniform vec3 uPal[22]; uniform sampler2D uWater; uniform float uWaterOn; uniform vec4 uWaterBox; uniform vec3 uTer[5]; uniform vec3 uSun, uSunCol, uAmb, uFogCol, uLine, uCam;
     uniform float uFogDen, uNight, uFlat, uBlue, uOriginElev;
     varying vec3 vW; varying vec3 vN; varying float vKind; varying float vShade; varying float vPw;
@@ -238,6 +240,11 @@ const worldMat = new THREE.ShaderMaterial({
         sh = max(sh, c.w * (1.0 - smoothstep(0.55, 1.0, length(vW.xz - c.xy) / c.z)));
       }
       col *= 1.0 - sh;
+      if (uNight > 0.5 && k != 2 && k != 13 && abs(vW.x) < uGlowHalf && abs(vW.z) < uGlowHalf) { // lamp light: full on the ground and decks, fading up the walls
+        vec2 g = texture2D(uGlow, (vW.xz + uGlowHalf) / (2.0 * uGlowHalf)).rg;
+        col += (base + 0.06) * (g.r * vec3(1.7, 1.0, 0.44) * 2.2 + g.g * vec3(1.12, 1.06, 0.98) * 1.15) * exp(-max(vW.y - 9.0, 0.0) / 6.0);
+      }
+      if (uFlat > 0.5) { float m = max(col.r, max(col.g, col.b)); if (m > 0.86) col *= (0.86 + 0.14 * (1.0 - exp(-(m - 0.86) * 5.0))) / m; } // soft highlights: bright roofs keep their hue instead of clipping
       if (uFloorOn > 0.5) col = mix(col, uFloor, smoothstep(250.0, 1100.0, bankSd(vW.xz))); // under the cloud bank
       float d = length(vW - uCam) * uFogDen;
       col = mix(col, uFogCol, 1.0 - exp(-d * d));
@@ -350,7 +357,7 @@ const post = new THREE.ShaderMaterial({
   uniforms: { t: { value: null }, res: { value: new THREE.Vector2() }, posterize: { value: 0 }, dither: { value: 0 }, tilt: { value: 0 }, sat: { value: 1 }, vignette: { value: 0 } },
   vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
   fragmentShader: /* glsl */ `
-    #define TAPS ${TOUCH ? 2 : 3}
+    #define TAPS ${TOUCH ? 24 : 48}
     uniform sampler2D t; uniform vec2 res; uniform float posterize, dither, tilt, sat, vignette; varying vec2 vUv;
     float bayer(vec2 p) {
       int i = int(mod(p.x, 4.0)) + 4 * int(mod(p.y, 4.0));
@@ -360,9 +367,18 @@ const post = new THREE.ShaderMaterial({
     void main() {
       vec3 c = vec3(0.0);
       if (tilt > 0.0) {
-        float r = tilt * smoothstep(0.1, 0.45, abs(vUv.y - 0.5)) * 3.0;
-        for (int i = -TAPS; i <= TAPS; i++) for (int j = -TAPS; j <= TAPS; j++) c += texture2D(t, vUv + vec2(i, j) * r * (3.0 / float(TAPS)) / res).rgb;
-        c /= float((2 * TAPS + 1) * (2 * TAPS + 1));
+        // blur grows away from a sharp middle band; a golden-angle disc of samples, so edges melt instead of ghosting
+        float r = tilt * pow(smoothstep(0.12, 0.62, abs(vUv.y - 0.47)), 1.3) * 0.0135 * res.y, w = 0.0;
+        if (r < 0.4) c = texture2D(t, vUv).rgb;
+        else {
+          for (int i = 0; i < TAPS; i++) {
+            float f = sqrt((float(i) + 0.5) / float(TAPS)), a = float(i) * 2.39996;
+            vec3 q = texture2D(t, vUv + vec2(cos(a), sin(a)) * f * r / res).rgb;
+            float k = 1.0 + 2.0 * smoothstep(0.75, 1.0, max(q.r, max(q.g, q.b))); // bright spots bloom a little, like a real lens
+            c += q * k; w += k;
+          }
+          c /= w;
+        }
       } else c = texture2D(t, vUv).rgb;
       float l = dot(c, vec3(0.299, 0.587, 0.114)); c = mix(vec3(l), c, sat);
       if (posterize > 0.0) { c += dither * bayer(floor(vUv * res)) / posterize; c = floor(c * posterize + 0.5) / posterize; }
@@ -520,7 +536,7 @@ function buildAirport(ap, withGround = true, extra = null, land = null, overpass
   ground.geometry.deleteAttribute('normal')
   grp.add(ground)
   }
-  const lights = [], roofs = roofGrid(), prisms = [], CLIP = withGround ? 4200 : Infinity, taxis = [], aprons = [], roads = []
+  const lights = createNightLights(), roofs = roofGrid(), prisms = [], CLIP = withGround ? 4200 : Infinity, taxis = [], aprons = [], roads = []
   // The hand-built terminals (landmarks/*.js: TWA Flight Center, Terminal 8, …) replace the OSM outlines they list in REPLACES (matched by
   // vertex count and centroid: the rings carry no tags). Only where the airport is drawn with its real ground.
   const lms = withGround ? activeLandmarks(params) : []
@@ -589,7 +605,17 @@ function buildAirport(ap, withGround = true, extra = null, land = null, overpass
   const runways = mergeRunways(ap.features)
   const net = tidyRoads(roads, (p) => aprons.some((r) => inside(p, r)))
   grp.userData.roads = net // traffic drives on exactly what is drawn
-  paintRoads(L.road, net, b)
+  const covered = paintRoads(L.road, net, b)
+  { // lamps: streets, gates, taxiways (runways add theirs in paintRunway)
+    const boxed = (rs) => { const q = rs.map((r) => { const xs = r.map((p) => p[0]), zs = r.map((p) => p[1]); return [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs), r] }); return (p) => q.some(([a, c, d, e, r]) => p[0] > a && p[0] < d && p[1] > c && p[1] < e && inside(p, r)) }
+    const onApron = boxed(aprons), inBuilding = boxed(prisms.filter(([, h]) => h > 7).map(([r]) => r))
+    const onRunway = ([x, z]) => runways.some((rw) => { const dx = x - rw.p0[0], dz = z - rw.p0[1], s = dx * rw.u[0] + dz * rw.u[1]; return s > -5 && s < rw.len + 5 && Math.abs(-dx * rw.u[1] + dz * rw.u[0]) < rw.w / 2 + 4 })
+    lightRoads(lights, b, net, covered, (q) => inBuilding(q) || onApron(q) || onRunway(q))
+    lightAprons(lights, prisms.filter(([r, h]) => h > 7 && r.length > 3 && Math.abs(area(r)) > 1500), onApron, inBuilding)
+    const taxiDist = (q, p) => { let d = 1e9; for (let i = 1; i < p.length; i++) { const ax = p[i - 1][0], az = p[i - 1][1], bx = p[i][0] - ax, bz = p[i][1] - az, t = Math.max(0, Math.min(1, ((q[0] - ax) * bx + (q[1] - az) * bz) / (bx * bx + bz * bz || 1))); d = Math.min(d, Math.hypot(q[0] - ax - t * bx, q[1] - az - t * bz)) } return d }
+    const tb = taxis.map((p) => { const xs = p.map((q) => q[0]), zs = p.map((q) => q[1]); return [Math.min(...xs) - 12, Math.min(...zs) - 12, Math.max(...xs) + 12, Math.max(...zs) + 12, p] })
+    lightTaxiways(lights, taxis, (q) => onApron(q) || onRunway(q) || tb.some(([x0, z0, x1, z1, p]) => q[0] > x0 && q[0] < x1 && q[1] > z0 && q[1] < z1 && taxiDist(q, p) < 11.5))
+  }
   for (const rw of runways) paintRunway(L, lights, rw)
   paintTaxiways(L, overpass ? taxis.flatMap((p) => groundPieces(p, overpass)) : taxis, runways, aprons)
   if (overpass) paintTaxiOverpasses(b, overpass.zones)
@@ -643,9 +669,8 @@ function buildAirport(ap, withGround = true, extra = null, land = null, overpass
     worldMat.uniforms.uBank.value.set(...bx); worldMat.uniforms.uBankR.value = bankR
   }
   grp.add(Builder.concat(Object.values(L)).mesh(true), b.mesh())
-  const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(lights, 3))
-  const pts = new THREE.Points(lg, new THREE.PointsMaterial({ color: '#ffe2a8', size: 3, sizeAttenuation: false, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }))
-  pts.userData.nightOnly = true; grp.add(pts)
+  const lit = lights.build(); grp.add(lit.pts); grp.userData.lamps = [lit.lamps, lit.pools]
+  if (withGround) { worldMat.uniforms.uGlow.value = lit.tex; worldMat.uniforms.uGlowHalf.value = lit.half }
   if (withGround) {
     // The bank: a jittered grid of low cumulus from the data edge out to ~4 km beyond it. Dense near the edge (the
     // first clouds overlap the last buildings a little, so there's no hard line); thinner and bigger further out,

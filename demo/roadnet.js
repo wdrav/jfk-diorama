@@ -11,7 +11,7 @@ const lineLen = (l) => { let s = 0; for (let i = 1; i < l.length; i++) s += dist
 const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
 const LANE = 3.6
 const CENTRAL = 1700          // m from the middle of the airport: where stubs are pruned
-const NT1_SITE = [-1010, -60, -690, 275] // x0, z0, x1, z1
+const NT1_SITE = [-1110, -120, -690, 290] // x0, z0, x1, z1
 
 // Pavement width from the lane count alone, so a road doesn't jump in width wherever OSM's class or tagging changes.
 const widthOf = (r) => {

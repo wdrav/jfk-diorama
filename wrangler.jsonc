@@ -10,6 +10,8 @@
   // one Durable Object shares feed polling, parked-plane memory and tracks between all visitors
   "durable_objects": { "bindings": [{ "name": "FEED", "class_name": "Feed" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Feed"] }],
+  // outage alert: every 5 min the Worker checks that the relay is still delivering (worker/index.js watch())
+  "triggers": { "crons": ["*/5 * * * *"] },
   // the site's domains (registered with Cloudflare; custom_domain creates the DNS records and certificates)
   "routes": [{ "pattern": "jfkdiorama.com", "custom_domain": true }, { "pattern": "www.jfkdiorama.com", "custom_domain": true }]
 }

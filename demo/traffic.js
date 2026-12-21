@@ -468,6 +468,14 @@ export function createTraffic(world, features, apFeatures, opts = {}) {
           else if (nxe[i] >= 0) {
             const ne = E[nxe[i]], t = ne.tail ? ne.tail[nxl[i]] : -1
             if (t >= 0) { gap = len - s + S[t] - (CL[t] + CL[i]) * 0.5; vL = V[t] }
+            // merging: whoever is nearest to the lane ahead goes first, the others follow it as if it were already in their lane
+            const d = len - s
+            if (d < 60) {
+              const q = nxl[i]; ne.cc ||= new Int32Array(ne.nl).fill(-1); ne.cd ||= new Float32Array(ne.nl); ne.cf ||= new Int32Array(ne.nl)
+              const c = ne.cc[q], live = c >= 0 && c !== i && ne.cf[q] >= frameNo - 1 && alive[c] && !dying[c] && eid[c] !== eid[i]
+              if (live && (ne.cd[q] < d || (ne.cd[q] === d && c < i))) { const g2 = d - ne.cd[q] - (CL[c] + CL[i]) * 0.5; if (g2 < gap) { gap = g2; vL = V[c] } }
+              else { ne.cc[q] = i; ne.cd[q] = d; ne.cf[q] = frameNo }
+            }
           }
           let v0 = e.vmax * vf[i]
           const dEnd = len - s
@@ -614,7 +622,9 @@ export function createTraffic(world, features, apFeatures, opts = {}) {
       for (const e of E) if (Math.hypot(e.a.x, e.a.z) < 2000) laneKm[e.cat] += e.len * e.nl / 1000
       const bad = []; for (const e of E) for (let k = 0; k < e.nl; k++) { const L = lane(e, k); if (!(L.len > 0) || L.x.some((v) => !(Math.abs(v) < 1e5)) || L.dx.some((v) => !(Math.abs(v) <= 1.01)) || L.y.some((v) => !(v >= -1 && v < 20))) bad.push({ id: e.way.id, k, len: L.len, x: [...L.x].slice(0, 4), y: [...L.y].slice(0, 4), tp: e.way.tp }) }
       for (let i = 0; i < N; i++) if (alive[i] && !(V[i] >= 0)) bad.push({ car: i, way: E[eid[i]].way.id })
-      return { bad, pairs, overlap, minGap, unordered, meanV: vs / nv, slow, cars: nv, cat, inner, laneKm }
+      let touching = 0 // cars of different lanes standing in each other (same height, centres under 2.2 m apart)
+      for (let i = 0; i < N; i++) if (alive[i] && !dying[i] && !inBldg(PX[i], PY[i], PZ[i])) for (let j = i + 1; j < N; j++) if (alive[j] && !dying[j] && Math.abs(PX[i] - PX[j]) < 2.2 && Math.abs(PZ[i] - PZ[j]) < 2.2 && Math.abs(PY[i] - PY[j]) < 2 && Math.hypot(PX[i] - PX[j], PZ[i] - PZ[j]) < 2.2) touching++
+      return { bad, touching, pairs, overlap, minGap, unordered, meanV: vs / nv, slow, cars: nv, cat, inner, laneKm }
     }
     window.__traffic = tr
   }

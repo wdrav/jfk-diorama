@@ -113,40 +113,6 @@
     #panel { width: 270px; }
   }
   #loading { position: fixed; inset: 0; display: grid; place-items: center; font-size: 15px; }
-  #ideas-btn { position: fixed; right: calc(12px + var(--sr)); top: calc(12px + var(--st)); z-index: 5;
-               min-height: 44px; padding: 0 14px; border-radius: 14px; border: 0;
-               background: rgb(255 255 255 / .88); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
-               box-shadow: 0 4px 24px rgb(0 0 0 / .15); font: 600 13px/1 system-ui, sans-serif; color: #1d2733;
-               cursor: pointer; touch-action: manipulation; }
-  #ideas-btn:hover { background: rgb(255 255 255 / .96); }
-  #ideas-modal { position: fixed; inset: 0; z-index: 20; display: none; place-items: center; padding: 16px;
-                 background: rgb(15 23 34 / .42); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
-  #ideas-modal.on { display: grid; }
-  .ideas-card { width: min(460px, 100%); max-height: min(82vh, 640px); display: flex; flex-direction: column;
-                background: rgb(255 255 255 / .96); color: #1d2733; border-radius: 16px;
-                box-shadow: 0 16px 48px rgb(0 0 0 / .24); overflow: hidden; }
-  .ideas-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid #e4e9ee; }
-  .ideas-head h2 { margin: 0; font-size: 15px; font-weight: 700; }
-  #ideas-close { border: 0; background: #eef2f5; border-radius: 10px; width: 32px; height: 32px; font-size: 15px; padding: 0; }
-  #ideas-form { padding: 12px 16px; border-bottom: 1px solid #e4e9ee; display: flex; flex-direction: column; gap: 8px; }
-  #ideas-form input, #ideas-form textarea { font: inherit; color: inherit; border: 1px solid #cfd8de; border-radius: 10px;
-                                            padding: 8px 10px; background: #fff; box-sizing: border-box; width: 100%; }
-  #ideas-form textarea { resize: vertical; min-height: 68px; max-height: 160px; }
-  .ideas-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .idea-msg { font-size: 12px; color: #5b6875; }
-  .idea-msg.ok { color: #1a7a42; }
-  .idea-msg.err { color: #b42318; }
-  #ideas-submit { background: #1d2733; color: #fff; border-color: #1d2733; padding: 7px 14px; font-weight: 600; flex: none; }
-  #ideas-submit:disabled { opacity: .6; cursor: default; }
-  #ideas-list { overflow-y: auto; padding: 10px 16px 14px; display: flex; flex-direction: column; gap: 8px; overscroll-behavior: contain; }
-  .idea-item { display: flex; align-items: flex-start; gap: 10px; padding: 10px; border: 1px solid #e4e9ee; border-radius: 12px; background: #fff; }
-  .idea-vote { flex: none; min-width: 52px; padding: 6px 8px; border-radius: 10px; font-size: 12px; font-weight: 600;
-               background: #f3f6f8; border: 1px solid #d7dfe6; color: #1d2733; }
-  .idea-vote.on { background: #1d2733; border-color: #1d2733; color: #fff; }
-  .idea-body { min-width: 0; flex: 1; }
-  .idea-text { font-size: 13px; line-height: 1.4; white-space: pre-wrap; word-break: break-word; }
-  .idea-meta { font-size: 11px; color: #5b6875; margin-top: 3px; }
-  .idea-empty { font-size: 13px; color: #5b6875; padding: 18px 8px; text-align: center; }
 </style>
 <script type="importmap">
 { "imports": {
@@ -179,25 +145,6 @@
     <div id="meta"></div>
   </div></div>
 </aside>
-<button id="ideas-btn" type="button" aria-haspopup="dialog" aria-controls="ideas-modal">💡 Ideas</button>
-<div id="ideas-modal" role="dialog" aria-modal="true" aria-labelledby="ideas-title" aria-hidden="true">
-  <div class="ideas-card">
-    <div class="ideas-head">
-      <h2 id="ideas-title">Recommendation Board</h2>
-      <button id="ideas-close" type="button" aria-label="Close">✕</button>
-    </div>
-    <form id="ideas-form">
-      <input id="ideas-name" type="text" maxlength="40" placeholder="Your name (optional)" autocomplete="nickname" />
-      <textarea id="ideas-text" minlength="3" maxlength="400" placeholder="Suggest a feature, landmark, livery, or fix…" required></textarea>
-      <div class="ideas-actions">
-        <span id="ideas-msg" class="idea-msg" role="status"></span>
-        <button id="ideas-submit" type="submit">Post idea</button>
-      </div>
-    </form>
-    <div id="ideas-list"><div class="idea-empty">Loading…</div></div>
-  </div>
-</div>
 <script type="module" src="./main.js"></script>
-<script type="module" src="./ideas.js"></script>
 </body>
 </html>

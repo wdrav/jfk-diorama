@@ -2,6 +2,7 @@
 // 4 taxiway asphalt, 7 yellow paint, 10 white paint. Points are [x, z] metres (x east, z south).
 import { WHITE, YELLOW, clean, cumLen, offsetLine, strip, disc, pointAt, visible, paint } from './strips.js'
 import { drawBridgeStructure } from './roads.js'
+import { LAMP } from './nightlights.js'
 
 const hyp = Math.hypot
 // ---------------------------------------------------------------- runways
@@ -104,8 +105,13 @@ export function paintRunway(L, lights, rw) {
   drawEnd(bp, endFrame(p0, u), w, len, rw.des[0])
   drawEnd(bp, endFrame(p1, [-u[0], -u[1]]), w, len, rw.des[1])
   bp.pwv = 0
-  // edge lights every 60 m (only visible at night)
-  for (let d = 0; d <= len; d += 60) for (const sd of [-1, 1]) { const q = at(d, sd * w / 2); lights.push(q[0], 1.5, q[1]) }
+  // lights (night only): white edges that turn amber over the last 600 m, a green threshold, red just inside it, and the approach row
+  const edge = (d, t, c, m) => { const q = at(d, t); lights.add(q[0], 0.8, q[1], c, m) }
+  for (let d = 0; d <= len; d += 60) for (const sd of [-1, 1]) edge(d, sd * (w / 2 + 1), d < 600 || d > len - 600 ? LAMP.amber : LAMP.white, 3)
+  for (const [s0, f] of [[0, 1], [len, -1]]) {
+    for (let t = -w / 2; t <= w / 2 + 0.1; t += w / 10) { edge(s0 - 4 * f, t, LAMP.green, 2.6); edge(s0 + 3 * f, t, LAMP.red, 2) }
+    for (let k = 1; k <= 14; k++) for (const t of k === 10 ? [-12, -8, -4, 0, 4, 8, 12] : [-2, 2]) edge(s0 - (4 + k * 30) * f, t, LAMP.white, 3)
+  }
 }
 
 // ---------------------------------------------------------------- taxiways
