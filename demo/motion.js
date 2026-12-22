@@ -35,7 +35,7 @@ export function createMotion(ground) {
     return null
   }
 
-  const create = () => ({ K: [], leg: null, x: 0, z: 0, h: 0, y: 0, v: 0, vh: 0, vy: 0, up: false, vis: 0, jump: false, rate: 1, want: 1, dx: 1, dz: 0, yaw: 0, pitch: 0, T: null, live: false })
+  const create = () => ({ K: [], leg: null, x: 0, z: 0, h: 0, y: 0, v: 0, vh: 0, vy: 0, up: false, vis: 0, jump: false, rate: 1, want: 1, yield: 0, dx: 1, dz: 0, yaw: 0, pitch: 0, T: null, live: false })
 
   // ---------------------------------------------------------------- 1. reports -> knots
   function report(m, a, t, park = null) { // a: the feed's report; t: when it was measured (page clock); park: { x, z, dx, dz } when at a stand
@@ -189,7 +189,7 @@ export function createMotion(ground) {
     }
     for (let n = 0; n < 4 && (!m.leg || T >= m.leg.t0 + m.leg.D); n++) { if (m.leg) pose(m, m.leg.t0 + m.leg.D); plan(m, m.leg ? m.leg.t0 + m.leg.D : T) }
     // lost: it was taxiing when we last heard of it, a while ago. It isn't there any more, so don't leave it standing in others' way
-    const z = m.K.at(-1), lost = z.g && !z.still && m.h === 0 && T - z.tc > 12
+    const z = m.K.at(-1), lost = z.g && !z.still && m.h === 0 && T - z.tc > 12 || m.yield > T
     m.vis = clamp(m.vis + (m.jump || lost ? -dt : dt) / FADE, 0, 1); m.lost = lost
     if (m.rate < 1 || m.want < 1) { m.rate += (m.want - m.rate) * (1 - Math.exp(-dt / 1.4)); if (m.leg && !m.leg.fade) m.leg.t0 += dt * (1 - m.rate) } // held back: the leg takes longer
     pose(m, T)
@@ -225,6 +225,12 @@ export function createMotion(ground) {
   /** Keeps taxiing planes from being drawn into one another: a plane holds back behind one ahead that it isn't really that close to. list: [{ m, L }]. */
   function space(list) {
     for (const p of list) p.m.want = 1
+    // Never two in one place: if they would touch, the one we heard from longer ago has moved on (it went quiet in a queue, say), so it fades out
+    for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+      const p = list[i], q = list[j], a = p.m, b = q.m; if (!a.live || !b.live || a.h > 0 || b.h > 0 || Math.abs(a.x - b.x) > 80 || Math.abs(a.z - b.z) > 80 || !a.K.length || !b.K.length) continue
+      if (!crosses(a, p.L + 5, b, q.L + 5)) continue
+      const old = a.K.at(-1).t < b.K.at(-1).t ? a : b; old.yield = old.T + 4
+    }
     for (const p of list) {
       const m = p.m; if (!m.live || m.h > 0 || m.v > 22 || !m.leg || m.leg.hold) continue
       for (const q of list) {
