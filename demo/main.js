@@ -534,7 +534,7 @@ function parkedCars(spots) {
   const body = mesh(new THREE.BoxGeometry(4.5, 0.72, 1.82).translate(0, 0.68, 0), new THREE.MeshLambertMaterial()), cab = mesh(new THREE.CylinderGeometry(1.05, 1.62, 0.62, 4, 1).rotateY(Math.PI / 4).scale(1.02, 1, 0.74).translate(-0.25, 1.33, 0), new THREE.MeshLambertMaterial({ color: '#454b58', flatShading: true }))
   list.forEach(([x, y, z, yaw], i) => { M.makeRotationY(yaw).setPosition(x, y, z); body.setMatrixAt(i, M); cab.setMatrixAt(i, M); body.setColorAt(i, c.set(PAINT[Math.floor(rand(i * 7 + 1) * PAINT.length)])) })
   const colours = body.instanceColor
-  g.userData.style = (s) => { body.instanceColor = s.blue ? null : colours; body.material.color.set(s.blue ? '#6fa5e2' : '#ffffff'); cab.material.color.set(s.blue ? '#2a6cb4' : '#454b58'); body.material.emissive.set(s.blue ? '#3a75bd' : '#000000'); cab.material.emissive.set(s.blue ? '#1b4f8e' : '#000000'); body.material.needsUpdate = true }
+  g.userData.style = (s) => { body.instanceColor = s.blue ? null : colours; body.material.color.set(s.blue ? '#6fa5e2' : '#ffffff'); cab.material.color.set(s.blue ? '#2a6cb4' : '#454b58'); body.material.emissive.set(s.blue ? '#3a75bd' : '#000000'); cab.material.emissive.set(s.blue ? '#1b4f8e' : '#000000'); cab.material.flatShading = !s.blue; cab.material.needsUpdate = body.material.needsUpdate = true }
   return g
 }
 // ---------------------------------------------------------------- the airport
