@@ -11,6 +11,7 @@ export const DOOR = [-9, 4.8]          // cab end [along d, along left] relative
 const REACH = 60                       // a stand is a candidate when its nose point is this near a terminal wall
 const HAVE = 20                        // an OSM bridge cab this near the nose point or the door point means the stand already has one
 const LEN = [8, 50]                    // bridge length range (OSM median 27 m)
+const LINK = 78                        // longest fixed walkway from the wall to where the moving bridge starts; only used when no ordinary bridge fits
 const ANG = [-179, -45]                // bridge direction in the stand frame (-90 = straight in from the left; -150 = from ahead of the nose, along the fuselage)
 const SKEW = 0.12                      // cost per degree away from perpendicular, in metres of bridge length
 const MIN_GAP = 12, ROAD_GAP = 2       // clearances: taxiway centre line, road edge
@@ -83,6 +84,7 @@ export function inferJetBridgesDetailed(apFeatures, extraFeatures, terminalRings
   const bld = []
   for (const f of apFeatures) if (['building', 'hangar', 'terminal', 'office'].includes(f.k) && f.closed && f.p.length > 3) { const r = open(f.p); bld.push({ ring: r, bb: bbox(r) }) }
   for (const f of extraFeatures || []) if (['terminal', 'hangar', 'tower'].includes(f.k) && f.ring) { const r = open(f.ring); bld.push({ ring: r, bb: bbox(r) }) }
+  for (const w of walls) bld.push({ ring: w.ring, bb: w.bb })
   const taxis = apFeatures.filter((f) => f.k === 'taxiway' && f.p.length > 1).map((f) => ({ p: f.p, bb: bbox(f.p) }))
   const roads = (extraFeatures || []).filter((f) => f.k === 'road' && f.line?.length > 1 && !f.bridge && !f.tunnel && !(f.layer > 0)).map((f) => ({ p: f.line, w: f.w || 6, bb: bbox(f.line) }))
 
@@ -109,33 +111,37 @@ export function inferJetBridgesDetailed(apFeatures, extraFeatures, terminalRings
     return false
   }
 
+  const base = (r) => (/^\d+/.exec(r) || [r])[0] // 601 and 601-A are two ways to park at one gate: never both at once
   const stats = {}
   const features = []
   const mine = []
   const row = (n) => (stats[n] ??= { considered: 0, existing: 0, blocked: {}, added: 0 })
+  const done = new Set() // Terminal 6's gates that have a bridge
+  stands.sort((s, t) => /-/.test(s.ref) - /-/.test(t.ref)) // a gate's main line before its alternatives (601 before 601-A)
   for (const s of stands) {
     const [nx, nz] = s.nose
     // nearest wall point (distance only, to name the terminal and apply the 60 m rule)
     let wd = Infinity, wn = ''
     for (const w of walls) {
-      if (!near(w.bb, nx, nz, REACH)) continue
+      if (!near(w.bb, nx, nz, 95)) continue
       const r = w.ring
       for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const d = segPointDist(r[j], r[i], s.nose); if (d < wd) { wd = d; wn = w.n } }
     }
-    if (wd > REACH || walls.some((w) => near(w.bb, nx, nz, 0) && inside(s.nose, w.ring))) continue
+    if (wd > (wn === 'T6' ? 95 : REACH) || walls.some((w) => near(w.bb, nx, nz, 0) && inside(s.nose, w.ring))) continue
     const st = row(wn)
     st.considered++
     const door = [nx + s.d[0] * DOOR[0] + s.left[0] * DOOR[1], nz + s.d[1] * DOOR[0] + s.left[1] * DOOR[1]]
-    if (osmEnds.some((e) => hyp(e[0] - nx, e[1] - nz) < HAVE || hyp(e[0] - door[0], e[1] - door[1]) < HAVE)) { st.existing++; continue }
+    if (osmEnds.some((e) => hyp(e[0] - nx, e[1] - nz) < HAVE || hyp(e[0] - door[0], e[1] - door[1]) < HAVE)) { st.existing++; done.add(wn + base(s.ref)); continue }
+    if (wn === 'T6' && done.has(wn + base(s.ref))) { st.blocked['the gate has one'] = (st.blocked['the gate has one'] || 0) + 1; continue }
     const block = (why) => { st.blocked[why] = (st.blocked[why] || 0) + 1 }
     if (mine.some((m) => hyp(m[0] - door[0], m[1] - door[1]) < 12)) { block('next to an added bridge'); continue }
 
     // local obstacles
-    const R = 60, lb = bld.filter((b) => near(b.bb, door[0], door[1], R))
-    const lw = walls.filter((w) => near(w.bb, door[0], door[1], LEN[1]))
+    const R = 95, lb = bld.filter((b) => near(b.bb, door[0], door[1], R))
+    const lw = walls.filter((w) => near(w.bb, door[0], door[1], LINK + 30))
     const lt = taxis.filter((t) => near(t.bb, door[0], door[1], R))
     const lr = roads.filter((r) => near(r.bb, door[0], door[1], R))
-    const others = stands.filter((o) => o !== s && hyp(o.nose[0] - nx, o.nose[1] - nz) > 8 && hyp(o.nose[0] - nx, o.nose[1] - nz) < 150)
+    const others = stands.filter((o) => o !== s && base(o.ref) !== base(s.ref) && hyp(o.nose[0] - nx, o.nose[1] - nz) > 8 && hyp(o.nose[0] - nx, o.nose[1] - nz) < 150)
     if (lb.some((b) => inside(door, b.ring))) { block('cab inside a building'); continue }
     if (lt.some((t) => polyDist(door, door, t.p) < MIN_GAP)) { block('cab on a taxiway'); continue }
 
@@ -150,8 +156,11 @@ export function inferJetBridgesDetailed(apFeatures, extraFeatures, terminalRings
     }
     const angOf = (v) => (Math.atan2(v[0] * s.left[0] + v[1] * s.left[1], v[0] * s.d[0] + v[1] * s.d[1]) * 180) / Math.PI
     // plans: a straight run wall -> door, or (when the wall is not on the left of the door) a bend: wall -> knee ahead / to the left of the nose -> door
+    let pick = null, why = new Map(), any = false
+    for (const long of [false, true]) { // ordinary bridges first; a long walkway only if none fits
+    if (pick || long && wn !== 'T6') break // long walkways: only Terminal 6, whose renderings show them
     const plans = []
-    for (const p of ws) {
+    if (!long) for (const p of ws) {
       const vx = door[0] - p[0], vz = door[1] - p[1], l = hyp(vx, vz)
       if (l < LEN[0] || l > LEN[1]) continue
       const ang = angOf([vx, vz])
@@ -164,15 +173,17 @@ export function inferJetBridgesDetailed(apFeatures, extraFeatures, terminalRings
       if (l2 < 6 || ang < -165 || ang > -55) continue
       let best = null, bd = Infinity
       for (const p of ws) { const d = hyp(p[0] - knee[0], p[1] - knee[1]); if (d < bd) { bd = d; best = p } }
-      if (!best || bd < 5 || bd + l2 > 42) continue
-      plans.push({ pts: [best, knee, door], cost: bd + l2 + SKEW * Math.abs(ang + 90) + 12 })
+      if (!best || bd < 5 || bd > LINK) continue
+      const far = bd + l2 > 42; if (far !== long) continue // a fixed walkway out to a rotunda, then the bridge
+      plans.push({ pts: [best, knee, door], far, cost: bd + l2 + SKEW * Math.abs(ang + 90) + (far ? 60 : 12) })
+      if (far) for (let i = 0; i < ws.length; i += 5) { const p = ws[i], d = hyp(p[0] - knee[0], p[1] - knee[1]); if (d < bd + 14 && d < LINK) plans.push({ pts: [p, knee, door], far, cost: d + l2 + SKEW * Math.abs(ang + 90) + 62 }) }
     }
     plans.sort((x, y) => x.cost - y.cost || x.pts[0][0] - y.pts[0][0] || x.pts[0][1] - y.pts[0][1])
-    if (!plans.length) { block('no wall point within reach of the left door'); continue }
-    const why = new Map(), others_ = [...osm.map((f) => f.line), ...features.map((f) => f.line)]
+    if (!plans.length) continue
+    any = true
+    const others_ = [...osm.map((f) => f.line), ...features.map((f) => f.line)]
     const no = (r) => why.set(r, (why.get(r) || 0) + 1)
-    let pick = null
-    for (const c of plans.slice(0, 500)) {
+    for (const c of plans.slice(0, 2500)) {
       const q = c.pts, n = q.length
       const u0 = [(q[1][0] - q[0][0]) / hyp(q[1][0] - q[0][0], q[1][1] - q[0][1]), (q[1][1] - q[0][1]) / hyp(q[1][0] - q[0][0], q[1][1] - q[0][1])]
       const ue = [(q[n - 1][0] - q[n - 2][0]) / hyp(q[n - 1][0] - q[n - 2][0], q[n - 1][1] - q[n - 2][1]), (q[n - 1][1] - q[n - 2][1]) / hyp(q[n - 1][0] - q[n - 2][0], q[n - 1][1] - q[n - 2][1])]
@@ -192,11 +203,13 @@ export function inferJetBridgesDetailed(apFeatures, extraFeatures, terminalRings
       if (bad) { no(bad); continue }
       pick = c; break
     }
+    }
+    if (!any) { block('no wall point within reach of the left door'); continue }
     if (!pick) { const top = [...why.entries()].sort((x, y) => y[1] - x[1] || (x[0] < y[0] ? -1 : 1))[0]; block(top ? top[0] : 'no usable run'); continue }
     const r1 = (v) => Math.round(v * 10) / 10
-    features.push({ k: 'jet_bridge', line: pick.pts.map((p) => [r1(p[0]), r1(p[1])]), synthetic: true, ref: s.ref || undefined })
+    features.push({ k: 'jet_bridge', line: pick.pts.map((p) => [r1(p[0]), r1(p[1])]), synthetic: true, far: !!pick.far, ref: s.ref || undefined })
     mine.push(door)
-    st.added++
+    st.added++; done.add(wn + base(s.ref))
   }
   return { features, stats }
 }

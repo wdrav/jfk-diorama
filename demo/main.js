@@ -18,8 +18,8 @@ import { LAMP } from './strips.js'
 import { createNightLights, lightRoads, lightAprons, lightTaxiways } from './nightlights.js'
 import { paintRunway, paintTaxiways, paintTaxiOverpasses, mergeRunways } from './markings.js'
 import { createMiniMap, distanceKm } from './minimap.js'
-import { activeLandmarks, placedShaded, SIGNS } from './landmarks/index.js'
-import { inferJetBridges } from './jetbridges.js'
+import { LANDMARKS, activeLandmarks, placedShaded, SIGNS } from './landmarks/index.js'
+import { inferJetBridges, terminalRingsOf } from './jetbridges.js'
 
 THREE.ColorManagement.enabled = false // author colours = screen colours (it's a style demo)
 const $ = (s) => document.querySelector(s)
@@ -608,7 +608,13 @@ function buildAirport(ap, withGround = true, extra = null, land = null, overpass
     if (f.k === 'road') { if (Math.hypot(...f.line[0]) < CLIP && f.line.length > 1) roads.push(f); continue }
     if (f.k === 'jet_bridge') { // a raised tube along the way, a cab at the aircraft end on a wheeled leg
       const pts = f.line
-      for (let j = 0; j < pts.length - 1; j++) prisms.push([b.box(pts[j], pts[j + 1], 3.2, 3.6, 6.4, 12, 12, 0.5), 6.4])
+      if (f.far) { // a fixed, glazed walkway on columns out to a round hub, where the moving bridge starts
+        const [p, k] = pts, l = Math.hypot(k[0] - p[0], k[1] - p[1]), u = [(k[0] - p[0]) / l, (k[1] - p[1]) / l], on = (t, o = 0) => [p[0] + u[0] * t - u[1] * o, p[1] + u[1] * t + u[0] * o]
+        prisms.push([b.box(p, k, 4.4, 3.5, 4.3, CONC, CONC, 0.6), 7.4]); b.box(p, k, 4.2, 4.3, 6.6, 6, 6, 0.6); b.box(p, k, 4.6, 6.6, 7.2, CONC, ROOF, 0.7)
+        for (let t = 9; t < l - 4; t += 13) b.box(on(t, -1.7), on(t, 1.7), 0.7, 0, 3.5, CONC, CONC, 0.4)
+        const hub = Array.from({ length: 12 }, (_, i) => [k[0] + Math.cos(i * Math.PI / 6) * 3.6, k[1] + Math.sin(i * Math.PI / 6) * 3.6]); b.extrude(ccw(hub), 3.4, 4.1, 6, ROOF, 0.6, true); b.box([k[0] - 0.8, k[1]], [k[0] + 0.8, k[1]], 1.6, 0, 3.4, CONC, CONC, 0.4)
+      }
+      for (let j = f.far ? 1 : 0; j < pts.length - 1; j++) prisms.push([b.box(pts[j], pts[j + 1], 3.2, 3.6, 6.4, 12, 12, 0.5), 6.4])
       const e = pts.at(-1), q = pts.at(-2), L0 = Math.hypot(e[0] - q[0], e[1] - q[1]) || 1, d = [(e[0] - q[0]) / L0, (e[1] - q[1]) / L0]
       const at = (t) => [e[0] + d[0] * t, e[1] + d[1] * t]
       b.box(at(-3), at(0.8), 4.6, 3.2, 6.8, 12, 12, 0.6)                                // cab
@@ -642,6 +648,7 @@ function buildAirport(ap, withGround = true, extra = null, land = null, overpass
       roofs.mark(r, h); prisms.push([r, h]); rooftopPlant(b, r, h + (f.k === 'terminal' ? 0.6 : 0), i + 7e4)
     }
   }
+  for (const [, m] of lms) if (m.APRON) { L.apron.polygon(m.APRON, 0.2, 5, 0.5); aprons.push(m.APRON) }
   for (const [, m] of lms) { // the modules draw origin-relative with b.tri/b.quad(…, kind[, shade]); the scene's Builder wants a shade
     m.default(placedShaded(landmarkBuilder(b), m.ORIGIN[0], m.ORIGIN[1]), { skip: [...(rail ? ['station', 'annex'] : []), 'garage'] }) // the stations are airtrain.js's
     for (const [r, h] of m.PRISMS()) { roofs.mark(r, h); prisms.push([r, h]) }
@@ -1047,7 +1054,7 @@ const minimap = createMiniMap($('#minimap'), worldLand)
 
 const jOverpass = buildOverpasses(jAp.features)
 // bridges for gate stands the OSM data has none for (jetbridges.js); drawn by the jet_bridge loop like the mapped ones. `jb=off` hides them.
-const jExtraJb = params.get('jb') === 'off' ? jExtra : { ...jExtra, features: [...jExtra.features, ...inferJetBridges(jAp.features, jExtra.features)] }
+const jExtraJb = params.get('jb') === 'off' ? jExtra : { ...jExtra, features: [...jExtra.features, ...inferJetBridges(jAp.features, jExtra.features, terminalRingsOf(jAp.features, jExtra.features).map((t) => (t.n === 'Terminal 6' ? { ...t, ring: LANDMARKS.t6.FOOTPRINT() } : t)))] }
 const jfkWorld = buildAirport(jAp, true, jExtraJb, jLand, jOverpass, params.get('rail') === 'off' ? null : jRail)
 jfkWorld.userData.heightAt = () => 0
 // Pick default style from the current time in New York (DST-aware): sunset/sunrise look by day, night lights after dark.

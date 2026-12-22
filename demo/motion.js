@@ -18,6 +18,7 @@ export function crosses(p, lp, q, lq) {
   return false
 }
 const FADE = 0.35 // s
+const BRAKE = 2.8 // m/s2
 const TABLE = 24, GLIDE = Math.tan(3 * D2R), FLARE = 210 // m either side of the aiming point over which the descent rounds out
 
 export function createMotion(ground) {
@@ -157,6 +158,9 @@ export function createMotion(ground) {
     const sec = L / D
     let v1 = k.v
     if (v1 > 0) { if (next && !k.still) { const l2 = hyp(next.x - k.x, next.z - k.z) / Math.max(0.5, next.tc - k.tc); v1 = 0.5 * v1 + 0.25 * (sec + l2) } v1 = clamp(v1, sec * 0.35, sec * 2); if (sec < m.v && v1 > sec) v1 = Math.max(sec * 0.75, Math.min(v1, 2 * sec - m.v + 3)) } // ahead of it: ease off, don't brake and surge
+    if (!slow && m.h === 0 && m.v - v1 > 1) { // brake like an airliner (about 0.3 g at most), even if that means rolling past the point
+      const least = Math.sqrt(Math.max(0, m.v * m.v - 2 * BRAKE * L)); if (v1 < least) { v1 = least; D = 2 * L / (m.v + v1) }
+    }
     // climb: monotone between reports, level at the runway
     const sh = (k.h - m.h) / D; let w1 = 0
     if (k.h > 0) { const s2 = next ? (next.h - k.h) / Math.max(0.5, next.tc - k.tc) : sh; w1 = sh * s2 > 0 ? 2 * sh * s2 / (sh + s2) : 0; if (k.vs * sh > 0) w1 = (w1 + clamp(k.vs, -3 * Math.abs(sh), 3 * Math.abs(sh))) / 2 }
@@ -168,7 +172,7 @@ export function createMotion(ground) {
   function coast(m, T, k) {
     const age = T - (m.K.at(-1)?.tc ?? T), air = m.h > 0, D = 1
     if (m.v < 0.3 && !air) { m.leg = hold(m, T, k, 1); return }
-    const v1 = k ? m.v * 0.88 : air ? m.v : m.v > 28 && m.up && age < 15 ? Math.min(m.v + 1, 80) : m.v > 25 ? Math.max(12, m.v - 1.5) : Math.max(0, m.v - (age > 3 ? 1.5 : 0.3))
+    const v1 = k ? Math.max(m.v * 0.88, m.v - BRAKE) : air ? m.v : m.v > 28 && m.up && age < 15 ? Math.min(m.v + 1, 80) : m.v > 25 ? Math.max(12, m.v - 1.5) : Math.max(0, m.v - (age > 3 ? 1.5 : 0.3))
     if (age > 45) { m.leg = hold(m, T, k, 1); m.v = 0; return }
     const L = (m.v + v1) / 2 * D, w1 = m.vh * 0.9
     m.leg = { t0: T, D, P: [[m.x, m.z], [m.x + m.dx * L, m.z + m.dz * L]], S: [0, L], L, i: 1, v0: m.v, v1, h0: m.h, h1: Math.max(0, m.h + (m.vh + w1) / 2 * D), w0: m.vh, w1: m.h + m.vh > 0 ? w1 : 0, s: 0, slow: false, coast: true }
