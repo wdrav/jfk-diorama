@@ -462,6 +462,19 @@ class Builder {
     for (const l of list) { b.pos = b.pos.concat(l.pos); b.kind = b.kind.concat(l.kind); b.shade = b.shade.concat(l.shade); b.pw = b.pw.concat(l.pw); b.lines = b.lines.concat(l.lines) }
     return b
   }
+  tiles(cell) { // the same geometry cut into square tiles, each its own mesh, so the renderer can skip the ones out of view
+    const T = new Map(), P = this.pos, n = this.kind.length / 3
+    for (let i = 0; i < n; i++) { const o = i * 9, k = Math.floor((P[o] + P[o + 3] + P[o + 6]) / 3 / cell) * 65536 + Math.floor((P[o + 2] + P[o + 5] + P[o + 8]) / 3 / cell); (T.get(k) || T.set(k, []).get(k)).push(i) }
+    const out = []
+    for (const l of T.values()) {
+      const m = l.length, pos = new Float32Array(m * 9), kind = new Float32Array(m * 3), shade = new Float32Array(m * 3), pw = new Float32Array(m * 3)
+      l.forEach((i, j) => { for (let k = 0; k < 9; k++) pos[j * 9 + k] = P[i * 9 + k]; for (let k = 0; k < 3; k++) { kind[j * 3 + k] = this.kind[i * 3 + k]; shade[j * 3 + k] = this.shade[i * 3 + k]; pw[j * 3 + k] = this.pw[i * 3 + k] } })
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('kind', new THREE.BufferAttribute(kind, 1)); g.setAttribute('shade', new THREE.BufferAttribute(shade, 1)); g.setAttribute('pw', new THREE.BufferAttribute(pw, 1))
+      out.push(new THREE.Mesh(g, worldMat))
+    }
+    if (this.lines.length) { const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(this.lines, 3)); const ls = new THREE.LineSegments(lg, lineMat); ls.userData.blueprintOnly = true; out.push(ls) }
+    return out
+  }
   mesh(flat = false) {
     const g = new THREE.BufferGeometry()
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3))
@@ -748,7 +761,7 @@ function buildAirport(ap, withGround = true, extra = null, land = null, overpass
     worldMat.uniforms.uUrbanBox.value.set(bx[0], bx[1], bx[0] + W * C, bx[1] + H * C)
     worldMat.uniforms.uBank.value.set(...bx); worldMat.uniforms.uBankR.value = bankR
   }
-  grp.add(Builder.concat(Object.values(L)).mesh(true), b.mesh())
+  grp.add(Builder.concat(Object.values(L)).mesh(true), ...b.tiles(900)) // tiles: what is behind the camera isn't drawn
   const lit = lights.build(); grp.add(lit.pts); grp.userData.lamps = [lit.lamps, lit.pools]
   if (withGround) { worldMat.uniforms.uGlow.value = lit.tex; worldMat.uniforms.uGlowHalf.value = lit.half }
   if (withGround) {
@@ -1012,7 +1025,7 @@ function createFleet(world, snap, ground) {
 }
 function castShadow(p, grp) {
   if (p.shadow) p.shadow.removeFromParent()
-  const sh = p.m.clone(true)
+  const flat = p.m.userData.livery?.shadow, sh = flat ? new THREE.Group().add(new THREE.Mesh(flat, castMat)) : p.m.clone(true) // one simple shape per plane
   sh.traverse((o) => { if (o.isMesh) { o.material = castMat; o.renderOrder = 1 } })
   sh.matrixAutoUpdate = false; sh.visible = false; sh.userData.isShadow = true; p.shadow = sh; grp.add(sh)
 }
@@ -1147,7 +1160,7 @@ function styleWorld(w, s) {
   w.traverse((o) => {
     if (o.userData.blueprintOnly) o.visible = !!s.blue
     if (o.userData.nightOnly) o.visible = !!s.night
-    if (o.isMesh && o.material.isMeshLambertMaterial) o.material.wireframe = !!s.blue
+    if (o.isMesh && o.material.isMeshLambertMaterial && !o.material.userData.solid) o.material.wireframe = !!s.blue
   })
   w.userData.clouds.setStyle(s, s.sun)
 }
@@ -1258,8 +1271,19 @@ function ui() {
 }
 function btn(t, on, fn) { const b = document.createElement('button'); b.textContent = t; b.className = on ? 'on' : ''; b.onclick = fn; return b }
 
+// A phone that can't keep up draws a little less sharply: one step down whenever a second and a half runs slow, but only as long as that helps.
+const sharp = { k: 1, n: 0, sum: 0, before: 0, done: !TOUCH, last: 0 }
+function watchSpeed(now) {
+  const dt = now - sharp.last; sharp.last = now
+  if (sharp.done || dt > 200 || now < 8000) { sharp.n = sharp.sum = 0; return } // not while loading, nor after a pause
+  sharp.sum += dt; if (++sharp.n < 60) return
+  const ms = sharp.sum / sharp.n; sharp.n = sharp.sum = 0
+  if (sharp.before && ms > sharp.before * 0.93) { sharp.k /= 0.84; sharp.before = 0; sharp.done = true; resize(); return } // no faster (Low Power Mode, say): put it back and stop
+  sharp.before = 0
+  if (ms > 20.5 && sharp.k > 0.65) { sharp.before = ms; sharp.k *= 0.84; resize() }
+}
 function resize() {
-  const w = innerWidth, h = innerHeight, dpr = Math.min(devicePixelRatio, TOUCH ? 1.5 : 2), px = pixel
+  const w = innerWidth, h = innerHeight, dpr = Math.min(devicePixelRatio, TOUCH ? 1.5 : 2) * sharp.k, px = pixel
   renderer.setPixelRatio(1); renderer.setSize(Math.floor(w * dpr), Math.floor(h * dpr), false)
   const rt = px > 1 ? rtPixel : rtSmooth
   // pixel styles: one texel = `px` CSS pixels, regardless of the screen's density
@@ -1544,8 +1568,23 @@ function updateTrails(now, nowS) {
   if (L) solid.seg(L[0], L[1], L[2], c.x, (sel.d ?? sel.a).ground ? floorAt(c.x, c.z) : Math.max(c.y, floorAt(c.x, c.z)), c.z, L[3], trailFade(c.x, c.z))
   solid.done()
 }
+// Plane names: where they would pile up (low views especially) the more useful one stays: the chosen plane, then live before remembered, then nearer.
+// One that is already showing gets a head start, so they don't flicker.
+const labelOrder = [], labelBox = []
+function placeLabels() {
+  labelOrder.length = labelBox.length = 0
+  for (const p of fleet.list) if (p.lx !== null && p.lx !== undefined) { p.lw ||= p.el.offsetWidth || 0; p.lp = (p === selected?.p ? -1e9 : 0) + (p.a.remembered ? 1500 : 0) + p.ld * (p.lshown ? 0.8 : 1); labelOrder.push(p) }
+  labelOrder.sort((a, b) => a.lp - b.lp)
+  for (const p of fleet.list) p.lnext = false
+  for (const p of labelOrder) { const w = (p.lw || 90) / 2 + 2; if (labelBox.some((q) => Math.abs(q[0] - p.lx) < w + q[2] && Math.abs(q[1] - p.ly) < 15)) continue; labelBox.push([p.lx, p.ly, w]); p.lnext = true }
+  for (const p of fleet.list) {
+    if (p.lnext) { p.el.style.left = `${p.lx}px`; p.el.style.top = `${p.ly}px` }
+    if (p.lnext !== p.lshown) { p.lshown = p.lnext; p.el.style.display = p.lnext ? 'block' : 'none'; p.lw = 0 }
+  }
+}
 function frame(now) {
-  if (!probe) requestAnimationFrame(frame)
+  if (!probe && !frame.bench) requestAnimationFrame(frame)
+  if (!frame.bench) watchSpeed(now)
   if (tween) {
     const k = Math.min(1, (now - tween.t0) / (tween.ms ?? 1600)), e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2
     camera.position.lerpVectors(tween.p0, tween.p, e); controls.target.lerpVectors(tween.q0, tween.t, e)
@@ -1592,6 +1631,8 @@ function frame(now) {
     const d = camera.position.distanceTo(p.m.position), size = Math.max(p.m.userData.size, 28)
     const minPx = p.mo ? 14 + 6 * THREE.MathUtils.smoothstep(p.mo.y, 0, 90) : p.a.ground ? 14 : 20
     const vis = p.mo ? (p.hidden ? 0 : p.mo.vis * p.mo.vis * (3 - 2 * p.mo.vis)) : p.hidden ? 0 : 1 // fading in or out (new, or moved after a gap in its reports)
+    if (p.lod === undefined || p.lodOf !== p.m.children[0]) { p.lodOf = p.m.children[0]; p.hi = p.lo = null; p.m.traverse((o) => { if (o.name === 'hi') p.hi = o; else if (o.name === 'lo') p.lo = o }); p.lod = -1 }
+    if (p.hi) { const px = size * H / (2 * tanF * d), full = px > (TOUCH ? 170 : 130) * (p.lod === 1 ? 0.85 : 1) ? 1 : 0; if (full !== p.lod) { p.lod = full; p.hi.visible = !!full; p.lo.visible = !full } } // the detailed model only when it is big enough to tell
     p.m.visible = vis > 0.01; p.m.scale.setScalar(Math.max(1, (minPx * d * 2 * tanF) / (H * size)) * Math.max(vis, 0.01))
     if (!p.spin) { p.spin = []; p.m.traverse((o) => o.userData.spin && p.spin.push(o)) } // rotors, found once per model
     for (const o of p.spin) o.rotation.y += 0.5
@@ -1607,12 +1648,10 @@ function frame(now) {
     }
     tmp.copy(p.m.position).project(camera)
     const show = vis > 0.5 && (!(p.d ?? p.a).ground || d < 2500)
-    if (show && tmp.z < 1 && Math.abs(tmp.x) < 1.05 && Math.abs(tmp.y) < 1.05) {
-      p.el.style.display = 'block'
-      p.el.style.left = `${(tmp.x + 1) / 2 * innerWidth}px`; p.el.style.top = `${(1 - tmp.y) / 2 * H}px`
-    } else p.el.style.display = 'none'
+    p.lx = show && tmp.z < 1 && Math.abs(tmp.x) < 1.05 && Math.abs(tmp.y) < 1.05 ? (tmp.x + 1) / 2 * innerWidth : null; p.ly = (1 - tmp.y) / 2 * H; p.ld = d
   })
   ramp?.tick(now, fleet, S, camera.position)
+  placeLabels()
   const placed = [] // terminal signs: hidden off-screen or behind a higher-ranked sign, faded out when far away
   for (const t of terminalSigns) {
     tmp.copy(t.pos).project(camera)
@@ -1636,6 +1675,10 @@ function frame(now) {
   if (probe) probe()
 }
 
+if (params.has('debug')) window.__bench = { // scripts/check/phone.mjs
+  w: jfkWorld, set: (k, v) => { post.uniforms[k].value = v }, size: () => { const r = pixel > 1 ? rtPixel : rtSmooth; return `${r.width}x${r.height}` },
+  time(n) { const gl = renderer.getContext(), px = new Uint8Array(4), js = [], all = []; let t = performance.now(); for (let i = 0; i < n; i++) { const a = performance.now(); t += 16.7; frame.bench = true; frame(t); const b = performance.now(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); js.push(b - a); all.push(performance.now() - a) } frame.bench = false; const m = (l) => +l.sort((x, y) => x - y)[l.length >> 1].toFixed(2); return { frame: m(all), script: m(js), calls: renderer.info.render.calls } },
+}
 applyStyle(style)
 worldMat.uniforms.uOriginElev.value = 0; worldMat.uniforms.uWaterOn.value = 1
 scene.add(jfkWorld)

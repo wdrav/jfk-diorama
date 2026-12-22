@@ -501,6 +501,7 @@ export function createTraffic(world, features, apFeatures, opts = {}) {
     // ------------------------------------------------------------ render
     const cnt = new Int32Array(NT + 1)
     const lightY = new Float32Array(NT).map((_, t) => (NAMES[t] === 'bus' || NAMES[t] === 'box' ? 0.95 : 0.62))
+    const onPave = new Uint8Array(N); let drawNo = 0
     let t0 = 0, simAcc = 0, lastStyle = null
     tr.tick = (now, camera, style, viewH) => {
       const dt = t0 ? Math.min(0.1, (now - t0) / 1000) : 0.016
@@ -513,13 +514,14 @@ export function createTraffic(world, features, apFeatures, opts = {}) {
       if (simAcc > 0.1) simAcc = 0.1
       // fixed 30 Hz steps (half the cost); between steps each car is extrapolated along its heading (x += v * simAcc)
       while (simAcc >= 1 / 30) { simAcc -= 1 / 30; step(1 / 30) }
-      cnt.fill(0)
+      cnt.fill(0); drawNo++
       let nl = 0
       for (let i = 0; i < N; i++) {
         if (!alive[i]) continue
         const f = fade[i]; if (f <= 0.01) continue
         const t = typ[i], adv = V[i] * simAcc, x = PX[i] + HX[i] * adv, hy = HY[i], y = PY[i] + hy * adv, z = PZ[i] + HZ[i] * adv, len = TL[t]
-        if (y <= 0.1 && pave(x, z) < 0) continue
+        if ((i + drawNo) % 12 === 0) onPave[i] = y <= 0.1 && pave(x, z) < 0 ? 1 : 0 // a slow lookup: each car every 12th frame
+        if (onPave[i]) continue
         const cw = M[3] * x + M[7] * y + M[11] * z + M[15]
         if (cw <= 0.5) continue
         const pad = cw * 0.1 + len * 3 * Math.abs(M[0]) // generous: cars just off-screen stay in

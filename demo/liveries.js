@@ -10,6 +10,7 @@
 //   GA and helicopters stay procedural. Approximate matches carry userData.why / .approx for the flight panel.
 //   3. model:  Open Liveries' three.js example builds the aircraft from the shape and paints it with the
 //      renderer's textures (SVG drawn into canvases). One model per (scheme, shape, gear), cloned per aircraft.
+import { compact, simpler, silhouette } from './compact.js'
 import * as THREE from 'three'
 import { renderTexture, schemeOn } from './ol/renderer/dist/index.js'
 import { buildMeasuredAircraft } from './ol/examples/svg-viewer/js/three/measured-model.js'
@@ -187,22 +188,29 @@ export async function createLiveries() {
       const measuredId = shapeFor(base.drawnOn)
       const drawnOn = measuredId ? await shape(measuredId) : undefined
       const textures = await texturesFor(base, sh, drawnOn)
-      const built = buildMeasuredAircraft(schemeOn(base, sh), sh, textures, { gear, detail: 0.3 }) // a miniature: ~7k vertices, not 77k
-      built.rotation.y = Math.PI // Open Liveries' nose points to -x; the demo's to +x (left side stays left)
-      built.traverse((o) => {
-        if (!o.isMesh) return
-        // No env map here, and metal only shows what it reflects: a metallic or bare-metal scheme (American's silver
-        // mica, ...) would render near-black. Paint every surface as matte, so silver shows as its authored colour.
-        for (const m of [o.material].flat()) {
-          if (m.metalnessMap || m.roughnessMap) { m.metalnessMap = null; m.roughnessMap = null; m.needsUpdate = true }
-          m.metalness = 0; m.roughness = 0.6
-        }
-      })
-      const holder = new THREE.Group()
-      holder.add(built)
-      const box = new THREE.Box3().setFromObject(holder), size = box.getSize(new THREE.Vector3())
+      const make = (detail) => {
+        const built = buildMeasuredAircraft(schemeOn(base, sh), sh, textures, { gear, detail })
+        built.rotation.y = Math.PI // Open Liveries' nose points to -x; the demo's to +x (left side stays left)
+        built.traverse((o) => {
+          if (!o.isMesh) return
+          // No env map here, and metal only shows what it reflects: a metallic or bare-metal scheme (American's silver
+          // mica, ...) would render near-black. Paint every surface as matte, so silver shows as its authored colour.
+          for (const m of [o.material].flat()) {
+            if (m.metalnessMap || m.roughnessMap) { m.metalnessMap = null; m.roughnessMap = null; m.needsUpdate = true }
+            m.metalness = 0; m.roughness = 0.6
+          }
+        })
+        const g = new THREE.Group(); g.add(built); return [g, built]
+      }
+      // two versions, each a few meshes instead of ~70: main.js shows the simple one while the plane is small on screen
+      const rest = () => new Promise((r) => setTimeout(r, 8)) // let a frame through between steps
+      await rest(); const [full, built] = make(0.3), holder = new THREE.Group()
+      const box = new THREE.Box3().setFromObject(full), size = box.getSize(new THREE.Vector3()); await rest()
+      const hi = await compact(full, rest); await rest(); const lo = await simpler(hi, 0.45, rest); hi.name = 'hi'; lo.name = 'lo'; hi.visible = false
+      const shadow = await once(`shadow:${r.shapeId}|${gear}`, async () => silhouette(lo, 0.8))
+      holder.add(hi, lo)
       holder.userData = {
-        size: Math.max(size.x, size.z),
+        size: Math.max(size.x, size.z), shadow,
         // centre height above the ground: the measured gear's ground line, else the belly
         clearance: gear && built.userData.ground !== undefined ? -built.userData.ground : -box.min.y,
         cabin: sh.cabin, cockpit: sh.cockpit, // window rows, for the night lights
