@@ -135,6 +135,7 @@ demo/                  The web app (static files)
   roads.js             Road heights, lanes and the drawn road surface; strips.js has the shared drawing helpers
   motion.js            How live planes move: 12 s behind the feed, along planned legs, so nothing jumps (also glide path and flare); spacing between taxiing planes
   buildings.js         The airport's other buildings by type (garages, hangars, cargo, offices, power plant, tanks) and car parks
+  ramp.js              Ground crews around parked planes, and baggage trains and trucks on the service lanes (all invented)
   heights.js           One height solver for elevated roads and the AirTrain (clearance at crossings, limited slopes)
   passages.js          Openings where a road or train runs through a building; walkways that stand over roads
   airtrain.js          The AirTrain: guideway, stations, trains
@@ -147,7 +148,7 @@ demo/                  The web app (static files)
   data/                Baked OSM, land cover, water and snapshot JSON
   ol -> ../vendor/open-liveries   (symlink)
 scripts/
-  check/               Checks: roads.mjs, landmarks.mjs (data only); motion.mjs (replays traffic recorded by record_live.py); traffic.mjs, airtrain.mjs, overlaps.mjs, fps.mjs, flyover.mjs (dev server + Chrome)
+  check/               Checks: roads.mjs, landmarks.mjs (data only); motion.mjs (replays traffic recorded by record_live.py); traffic.mjs, airtrain.mjs, overlaps.mjs, ramp.mjs, fps.mjs, flyover.mjs (dev server + Chrome)
   serve.py             Static server + /api/live + parked-plane memory
   fetch_data.py        Data baking (OSM, terrain, plane snapshot)
   bake_cars.py         Bakes Kenney's Car Kit into models/cars/ (palette colours become vertex colours)

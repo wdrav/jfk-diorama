@@ -12,6 +12,7 @@ import { tidyRoads } from './roadnet.js'
 import { paintRoads, computeRoadHeights } from './roads.js'
 import { drawBuilding, drawLot, drawAisles, createLots, CONC, ROOF } from './buildings.js'
 import { clearance, cutOpenings, walkwayBase } from './passages.js'
+import { createRamp } from './ramp.js'
 import { createMotion, crosses, DELAY } from './motion.js'
 import { prepareRail, drawRail, createTrains } from './airtrain.js'
 import { LAMP } from './strips.js'
@@ -677,6 +678,7 @@ function buildAirport(ap, withGround = true, extra = null, land = null, overpass
   }
   for (const [f, r, h, seed] of campus) drawBuilding(b, f, r, h, seed, ctx)
   { let bays = 0; const aisles = net.filter((w) => w.hw === 'service'); const taken = (x, z) => roadSpace.top(x, z, -0.6) > -Infinity || built(x, z); bays += drawAisles(L.parking, net.filter((w) => w.pa && !w.tunnel && !w.bridge), parks, (p) => taken(...p) || onApron0(p), lots); for (const [r, holes, seed] of parks) bays += drawLot(L.parking, r, holes, aisles, (x, z) => roadSpace.top(x, z, -0.6) > -Infinity || built(x, z), lots, seed); if (params.has('debug')) console.log('campus:', campus.length, 'buildings,', bays, 'bays,', lots.cars.length, 'parked cars') }
+  grp.userData.solid = built; { const w = indexed(prisms.filter(([r, h]) => h > 7.5 && Math.hypot(...r[0]) < 2200).map(([r]) => r)); grp.userData.walls = (x, z) => w([x, z]) } grp.userData.rampWays = net.filter((w) => w.hw === 'service' && !w.pa && !w.tunnel && !w.bridge && Math.hypot(...w.line[0]) < 1800 && w.line.filter(onApron0).length >= w.line.length * 0.6)
   grp.userData.parked = parkedCars(lots.cars); grp.add(grp.userData.parked)
   { // openings where a road or the train runs through a building
     const through = net.filter((r) => !r.tunnel && r.line.some((p) => Math.hypot(...p) < 1500) && !(r.hw === 'service' && r.line.filter(onApron0).length > r.line.length / 2))
@@ -1070,6 +1072,8 @@ jfkWorld.add(fleet.grp)
 const traffic = createTraffic(jfkWorld, [...jExtra.features.filter((f) => f.k !== 'road'), ...jfkWorld.userData.roads], jAp.features, { overpass: jOverpass }); jfkWorld.add(traffic.grp)
 const airtrain = jfkWorld.userData.rail ? createTrains(jfkWorld.userData.rail) : null; if (airtrain) jfkWorld.add(airtrain.grp)
 if (params.has('debug')) window.__airtrain = airtrain
+const ramp = params.get('ramp') === 'off' ? null : createRamp(jfkWorld.userData.rampWays, jfkWorld.userData.solid, jfkWorld.userData.walls); if (ramp) jfkWorld.add(ramp.grp)
+if (params.has('debug')) window.__ramp = ramp
 const GEO = { origin: jAp.origin, airport: 'JFK', name: 'JFK' }
 const HOME = { pos: [850, 650, 100], target: [250, 0, -520] } // JetBlue's T5 from the south-east
 const worlds = [jfkWorld]
@@ -1608,6 +1612,7 @@ function frame(now) {
       p.el.style.left = `${(tmp.x + 1) / 2 * innerWidth}px`; p.el.style.top = `${(1 - tmp.y) / 2 * H}px`
     } else p.el.style.display = 'none'
   })
+  ramp?.tick(now, fleet, S, camera.position)
   const placed = [] // terminal signs: hidden off-screen or behind a higher-ranked sign, faded out when far away
   for (const t of terminalSigns) {
     tmp.copy(t.pos).project(camera)
