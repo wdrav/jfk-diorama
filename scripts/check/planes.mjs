@@ -1,0 +1,7 @@
+// node scripts/check/planes.mjs [extra query]: the simple version and the shadow of every painted plane must be as big as the detailed one, part by part.
+import { open, sleep } from './browser.mjs'
+const p = await open('debug&style=sunrise' + (process.argv[2] || '')); await sleep(35000)
+const r = JSON.parse(await p.js(`(async()=>{const T=await import('three');const seen=new Set(),bad=[];let n=0;for(const q of window.__fleet.list){if(!q.hi)continue;const u=q.m.userData.livery,id=u.scheme+' '+q.a.type;if(seen.has(id))continue;seen.add(id);n++;
+const box=(os)=>{const B=new T.Box3();for(const o of [os].flat()){const g=o.geometry;g.computeBoundingBox();B.union(g.boundingBox.clone().applyMatrix4(o.matrix))}return B},dif=(a,b)=>Math.max(...['x','y','z'].flatMap(k=>[Math.abs(a.min[k]-b.min[k]),Math.abs(a.max[k]-b.max[k])]));
+const h=q.hi.children,l=q.lo.children;if(h.length!==l.length)bad.push(id+': '+h.length+' parts, simple has '+l.length);h.forEach((o,i)=>{const d=dif(box(o),box(l[i]));if(d>0.8)bad.push(id+': part '+i+' off by '+d.toFixed(1)+' m')});const s=new T.Mesh(u.shadow);const d=dif(box(h),box(s));if(d>1.5)bad.push(id+': shadow off by '+d.toFixed(1)+' m')}return JSON.stringify({models:n,special:window.__fleet.list.filter(q=>q.hi&&q.hi.children.some(o=>o.userData.special)).length,bad})})()`))
+console.log(r, 'errors', p.errors.slice(0, 2)); await p.close(); process.exit(r.bad.length || !r.models ? 1 : 0)

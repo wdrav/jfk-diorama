@@ -48,7 +48,7 @@ export async function compact(root, rest) {
   root.traverse((o) => {
     if (!o.isMesh || !o.visible) return
     const m = o.material, q = { mesh: o, m: inv.clone().multiply(o.matrixWorld) }
-    if (Array.isArray(m) || m.transparent || m.alphaTest > 0) { const k = o.clone(false); q.m.decompose(k.position, k.quaternion, k.scale); k.updateMatrix(); out.add(k) } // special ones stay as they are
+    if (Array.isArray(m) || m.transparent || m.alphaTest > 0) { const k = o.clone(false); q.m.decompose(k.position, k.quaternion, k.scale); k.updateMatrix(); k.userData.special = true; out.add(k) } // special ones stay as they are
     else if (m.map) { const k = m.map.uuid + m.side + m.color.getHex(); (tex.get(k) || tex.set(k, []).get(k)).push(q) } else flat.push(q)
   })
   const add = (geometry, material) => out.add(new THREE.Mesh(geometry, solid(material)))
@@ -62,7 +62,7 @@ export async function compact(root, rest) {
 export async function simpler(group, cell, rest) {
   const out = new THREE.Group()
   for (const o of group.children) {
-    const m = o.material; if (Array.isArray(m) || !o.geometry.index) { out.add(o.clone(false)); continue }
+    const m = o.material; if (o.userData.special) { const k = o.clone(false); k.updateMatrix(); out.add(k); continue }
     out.add(new THREE.Mesh(simplify(o.geometry, cell), m === plainHi ? (plainLo ??= solid(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }))) : solid(new THREE.MeshLambertMaterial({ map: m.map, color: m.color, side: m.side })))); await rest()
   }
   out.traverse((o) => { o.matrixAutoUpdate = false })
@@ -70,7 +70,7 @@ export async function simpler(group, cell, rest) {
 }
 /** One bare geometry of the whole plane, for its shadow. */
 export function silhouette(group, cell) {
-  const parts = group.children.filter((o) => o.geometry.index).map((o) => simplify(o.geometry, cell, true)); let nv = 0, ni = 0; for (const g of parts) { nv += g.attributes.position.count; ni += g.index.count }
+  const parts = group.children.map((o) => { let g = o.geometry; if (o.userData.special) { g = g.clone().applyMatrix4(o.matrix); if (!g.index) g.setIndex([...Array(g.attributes.position.count).keys()]) } return simplify(g, cell, true) }); let nv = 0, ni = 0; for (const g of parts) { nv += g.attributes.position.count; ni += g.index.count }
   const P = new Float32Array(nv * 3), I = new Uint32Array(ni); let o = 0, k = 0
   for (const g of parts) { P.set(g.attributes.position.array, o * 3); for (const i of g.index.array) I[k++] = i + o; o += g.attributes.position.count }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setIndex(new THREE.BufferAttribute(I, 1)); g.computeBoundingSphere(); return g
