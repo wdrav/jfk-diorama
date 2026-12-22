@@ -151,7 +151,7 @@ export function createTrains(rail) {
     grp, trains,
     tick(now, S) {
       let dt = last ? Math.min(0.1, (now - last) / 1000) : 0.016; last = now
-      if (S !== style) { style = S; glassM.color.set(S.night ? '#ffdf9e' : S.blue ? '#1d4f94' : '#3a4354'); bodyM.color.set(S.blue ? '#7fb0ee' : '#ffffff') }
+      if (S !== style) { style = S; glassM.color.set(S.night ? '#ffdf9e' : S.blue ? '#1d4f94' : '#3a4354'); bodyM.color.set(S.blue ? '#7fb0ee' : '#ffffff'); bodyM.emissive.set(S.blue ? '#4a88d0' : '#000000') }
       step(dt); pose()
     },
   }

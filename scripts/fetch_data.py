@@ -400,8 +400,68 @@ def save_rail(elements, name, origin):
     print("  ", len(out["tracks"]), "tracks,", len(out["stops"]), "stops,", len(out["platforms"]), "platforms")
 
 
+def building_tags(name, origin, bb, ref="KJFK"):
+    """What each building is, patched into the saved JSON: b = OSM's building type, c = 1 inside the airport's fence, n = its name (demo/buildings.js picks a design from these)."""
+    print(f"{name} building types...")
+    els = overpass(f'[out:json][timeout:120];(way["building"]({bb});relation["building"]({bb}););out tags bb;')["elements"]
+    fence = overpass(f'[out:json][timeout:60];(way["aeroway"="aerodrome"]["icao"="{ref}"];relation["aeroway"="aerodrome"]["icao"="{ref}"];);out geom;')["elements"]
+    tag_buildings(els, fence, name, origin)
+
+
+def parking_aisles(name, bb):
+    """Marks the roads that are car park aisles (pa = 1) in the saved JSON."""
+    ids = {e["id"] for e in overpass(f'[out:json][timeout:90];way["highway"="service"]["service"="parking_aisle"]({bb});out ids;')["elements"]}
+    d = json.load(open(f"{OUT}/{name}_extra.json"))
+    n = 0
+    for f in d["features"]:
+        if f["k"] == "road":
+            f.pop("pa", None)
+            if f["id"] in ids:
+                f["pa"] = 1; n += 1
+    json.dump(d, open(f"{OUT}/{name}_extra.json", "w"))
+    print("  ", n, "parking aisles")
+
+
+def tag_buildings(els, fence, name, origin):
+    P = proj(origin)
+    segs = []
+    for e in fence:
+        for g in ([e["geometry"]] if "geometry" in e else [m["geometry"] for m in e.get("members", []) if m.get("role") != "inner" and "geometry" in m]):
+            q = [P(p["lat"], p["lon"]) for p in g]
+            segs += list(zip(q, q[1:]))
+    inside = lambda x, z: sum((a[1] > z) != (b[1] > z) and x < (b[0] - a[0]) * (z - a[1]) / (b[1] - a[1]) + a[0] for a, b in segs) % 2 == 1
+    at = {}
+    for e in els:
+        b = e["bounds"]
+        (x0, z1), (x1, z0) = P(b["minlat"], b["minlon"]), P(b["maxlat"], b["maxlon"])
+        at.setdefault((round((x0 + x1) / 2), round((z0 + z1) / 2)), []).append((x1 - x0, e["tags"]))
+    hit = campus = 0
+    for part in ("airport", "extra"):
+        d = json.load(open(f"{OUT}/{name}_{part}.json"))
+        for f in d["features"]:
+            r = f.get("ring") or (f.get("p") if f.get("closed") else None)
+            if not r or f["k"] not in ("building", "hangar", "office", "parking", "terminal"):
+                continue
+            xs, zs = [p[0] for p in r], [p[1] for p in r]
+            cx, cz = (min(xs) + max(xs)) / 2, (min(zs) + max(zs)) / 2
+            f.pop("b", None); f.pop("c", None)
+            if inside(cx, cz):
+                f["c"] = 1; campus += 1
+            t = next((t for i in (0, -1, 1) for j in (0, -1, 1) for w, t in at.get((round(cx) + i, round(cz) + j), []) if abs(w - (max(xs) - min(xs))) < 2), None)
+            if t:
+                hit += 1
+                if t["building"] != "yes":
+                    f["b"] = t["building"]
+                if t.get("name") and not f.get("n"):
+                    f["n"] = t["name"]
+        json.dump(d, open(f"{OUT}/{name}_{part}.json", "w"))
+    print(f"  {hit} matched, {campus} inside the fence ({len(segs)} fence segments)")
+
+
 if __name__ == "__main__":
     import sys
+    if sys.argv[1:] == ["buildings"]:  # just what each building is
+        building_tags("jfk", JFK, "40.600,-73.850,40.690,-73.720"); parking_aisles("jfk", "40.615,-73.835,40.668,-73.738"); sys.exit()
     if sys.argv[1:] == ["rail"]:  # just the AirTrain: jfk_rail.json
         airtrain("jfk", JFK, RAIL_BOX); sys.exit()
     if sys.argv[1:] == ["heights"]:
@@ -422,5 +482,6 @@ if __name__ == "__main__":
     airport_extra("jfk", JFK, "40.615,-73.835,40.668,-73.738")
     fix_terminal_heights(); tidy_roads()
     airtrain("jfk", JFK, RAIL_BOX)
+    building_tags("jfk", JFK, "40.600,-73.850,40.690,-73.720"); parking_aisles("jfk", "40.615,-73.835,40.668,-73.738")
     landcover("jfk", JFK, "40.615,-73.835,40.668,-73.738")
     water_mask("jfk", JFK, 40.700, 40.575, -73.880, -73.675, W=1024, H=1024, z=15)  # ~17 m per pixel

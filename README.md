@@ -96,6 +96,7 @@ it queries Overpass and AWS terrain tiles.
 python3 scripts/fetch_data.py          # everything: OSM airport features, extras, land cover, water mask, plane snapshot
 python3 scripts/fetch_data.py planes   # just the fallback plane snapshot (jfk_planes.json)
 python3 scripts/fetch_data.py extra    # just jfk_extra.json (roads with lanes/oneway/node ids, parking, jet bridges, tower)
+python3 scripts/fetch_data.py buildings   # just what each building is, and which roads are car park aisles
 python3 scripts/fetch_data.py rail     # just the AirTrain (jfk_rail.json)
 python3 scripts/fetch_data.py aerobridges   # just the id / bridge / layer tags on runway and taxiway ways
 python3 scripts/fetch_data.py ground   # just the land cover and the water mask
@@ -133,6 +134,7 @@ demo/                  The web app (static files)
   roadnet.js           Tidies the OSM road network (used by both roads.js and traffic.js)
   roads.js             Road heights, lanes and the drawn road surface; strips.js has the shared drawing helpers
   motion.js            How live planes move: 12 s behind the feed, along planned legs, so nothing jumps (also glide path and flare); spacing between taxiing planes
+  buildings.js         The airport's other buildings by type (garages, hangars, cargo, offices, power plant, tanks) and car parks
   heights.js           One height solver for elevated roads and the AirTrain (clearance at crossings, limited slopes)
   passages.js          Openings where a road or train runs through a building; walkways that stand over roads
   airtrain.js          The AirTrain: guideway, stations, trains

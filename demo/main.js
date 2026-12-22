@@ -10,9 +10,11 @@ import { createGround } from './ground.js'
 import { buildOverpasses } from './overpass.js'
 import { tidyRoads } from './roadnet.js'
 import { paintRoads, computeRoadHeights } from './roads.js'
+import { drawBuilding, drawLot, drawAisles, createLots, CONC, ROOF } from './buildings.js'
 import { clearance, cutOpenings, walkwayBase } from './passages.js'
 import { createMotion, crosses, DELAY } from './motion.js'
 import { prepareRail, drawRail, createTrains } from './airtrain.js'
+import { LAMP } from './strips.js'
 import { createNightLights, lightRoads, lightAprons, lightTaxiways } from './nightlights.js'
 import { paintRunway, paintTaxiways, paintTaxiOverpasses, mergeRunways } from './markings.js'
 import { createMiniMap, distanceKm } from './minimap.js'
@@ -30,6 +32,7 @@ const params = new URLSearchParams(location.search)
 
 // ---------------------------------------------------------------- styles
 // Palette slots (12 = metal/plant: jet bridges, tower shaft, rooftop units; 13 = terminal roof; 14 = hangar cladding): 0 ground, 1 wall, 2 roof, 3 runway, 4 taxiway, 5 apron, 6 terminal, 7 yellow paint, 8 terrain (by elevation), 9 glass tower, 10 white paint, 11 water
+// campus (slots 22-29, buildings.js): concrete, roof membrane, pale cladding, grey cladding, dark opening, garage interior, blue, red
 // cloud: lit/shade colours, up = glow on the undersides, bands = toon steps, outline = line-art; shadow = cloud-shadow strength on the ground; post.pixel: one rendered texel = N CSS pixels (1 = full resolution)
 const STYLES = {
   sunrise: {
@@ -37,8 +40,9 @@ const STYLES = {
     // trail: the selected plane's track line, and the faint short trails behind every airborne plane
     trail: { sel: '#e8552b', amb: '#fff6ec', ambA: 0.4 },
     // land cover (slots 15-21): grass, scrub, park, trees, marsh, sand/bare, built-up land
-    land: ['#c3c595', '#adb084', '#b9c38f', '#949d76', '#b6b598', '#ecd5b0', '#dcc6b6'],
-    pal: ['#d4cba4', '#f5e2cc', '#dbb7a3', '#4a4753', '#656270', '#908d9d', '#fbf0e2', '#f2c14e', '#000', '#9fb0d2', '#fff8ef', '#b4c0e2', '#dcd6de', '#f3f5fa', '#aab8d0'],
+    campus: ['#d6d0c9', '#e2dfdc', '#e8e4dd', '#a8abb4', '#3b3a45', '#5b555e', '#6485b4', '#b25c53'],
+    land: ['#c3c595', '#adb084', '#b9c38f', '#949d76', '#b6b598', '#dccbb2', '#d4c9be'],
+    pal: ['#d4cba4', '#efe2d3', '#cfc2b6', '#4a4753', '#656270', '#908d9d', '#fbf0e2', '#f2c14e', '#000', '#9fb0d2', '#fff8ef', '#b4c0e2', '#dcd6de', '#f3f5fa', '#aab8d0'],
     ter: ['#d9b98c', '#b8a37a', '#7d8a6a', '#8a7f7a', '#fff3ea'],
     sun: [0.85, 0.3, 0.3], sunCol: ['#ffc98f', 0.7], amb: ['#d6c9e2', 0.95], glow: '#ffd9a8',
     cloud: { lit: '#fff0e0', shade: '#b993a6', alpha: 1, bands: 3 }, shadow: 0.14, cast: { color: '#4b3b6e', opacity: 0.3 },
@@ -47,6 +51,7 @@ const STYLES = {
   pixel: {
     label: 'Tiny pixel', fov: 22, sky: '#a9cbd6', fog: '#c6dbe1', fogMul: 1.2,
     trail: { sel: '#e5533d', amb: '#ffffff', ambA: 0.5 },
+    campus: ['#d6d6d2', '#e6e8ea', '#eceae4', '#a7b0ba', '#3a404a', '#545a62', '#5b86b8', '#b9554c'],
     land: ['#a9c08a', '#98ad7e', '#a3c288', '#7f9a6c', '#a6b59a', '#e6dcc2', '#cfcac0'],
     pal: ['#c4c6a6', '#efe7da', '#d9d2c4', '#3d444d', '#566069', '#7b858f', '#f0ebdf', '#e8c547', '#000', '#a8c3d4', '#f4f4f0', '#9cc7d6', '#d3d7db', '#f1f3f5', '#a7b4c3'], cloud: { lit: '#ffffff', shade: '#aebfd2', alpha: 1 }, shadow: 0.14,
     ter: ['#c9c59a', '#a9b483', '#6f8f6a', '#9a958d', '#f5f7f8'],
@@ -56,6 +61,7 @@ const STYLES = {
   diorama: {
     label: 'Tilt-shift diorama', fov: 24, sky: '#bfe3f0', fog: '#d4ecf3', fogMul: 0.9,
     trail: { sel: '#ee5a36', amb: '#ffffff', ambA: 0.5 },
+    campus: ['#d6d6d2', '#e6e8ea', '#eceae4', '#a7b0ba', '#3a404a', '#545a62', '#5b86b8', '#b9554c'],
     land: ['#9dbf7e', '#8aab6e', '#94bd78', '#6a975e', '#9db58e', '#efe3c4', '#d6d2c8'],
     pal: ['#b3c58f', '#f6efe4', '#e7d9c4', '#39424d', '#525d69', '#78838f', '#f6f1e8', '#f0c534', '#000', '#7fb2d6', '#ffffff', '#79c2de', '#e1e4e8', '#ffffff', '#9db0c7'], cloud: { lit: '#ffffff', shade: '#b4c8de', alpha: 1 }, shadow: 0.16,
     ter: ['#b7c98a', '#94b56f', '#4f8a57', '#9b9389', '#ffffff'],
@@ -65,6 +71,7 @@ const STYLES = {
   lowpoly: {
     label: 'Low-poly sunrise', fov: 35, sky: '#f4c49c', fog: '#f2c6a4', fogMul: 1, flat: 1,
     trail: { sel: '#e8552b', amb: '#fff6ec', ambA: 0.4 },
+    campus: ['#cfc2b8', '#ddd3cd', '#e6d9cd', '#a39da6', '#3a3641', '#544c54', '#6f7fa8', '#b0604f'],
     land: ['#b8b47c', '#a4a273', '#b0b67e', '#8e936a', '#aaa889', '#e8cfa6', '#d2b9a6'],
     pal: ['#cdb48a', '#f1d9c1', '#d99f84', '#44404b', '#5c5764', '#827c8a', '#f8e9d7', '#f2c14e', '#000', '#8fa3c7', '#fff6ec', '#c9a3a8', '#cdbfc4', '#efebe8', '#98a5b7'], cloud: { lit: '#fff0e0', shade: '#b993a6', alpha: 1, bands: 3 }, shadow: 0.14,
     ter: ['#d9b98c', '#b8a37a', '#7d8a6a', '#8a7f7a', '#fff3ea'],
@@ -74,6 +81,7 @@ const STYLES = {
   night: {
     label: 'Night lights', fov: 24, sky: '#101a33', fog: '#101a33', fogMul: 1, night: 1,
     trail: { sel: '#ffd27a', amb: '#8fa6d8', ambA: 0.45 },
+    campus: ['#2f3850', '#323d5a', '#3a4665', '#2b3450', '#0b1020', '#3a3226', '#2c4478', '#5a2c34'],
     land: ['#131f27', '#121c25', '#14212a', '#0f1a22', '#121c2a', '#1d2436', '#1b2233'],
     pal: ['#141c2c', '#2c3757', '#1f2943', '#20263a', '#272f45', '#333d55', '#49567c', '#8a6f2c', '#000', '#22324f', '#7d869a', '#070d1a', '#323b54', '#566390', '#3f4c74'], cloud: { lit: '#4b5679', shade: '#161d33', up: '#4a3424', alpha: 0.9 }, shadow: 0,
     ter: ['#1a2238', '#1b2236', '#151c2e', '#232a3b', '#6a7894'],
@@ -83,6 +91,7 @@ const STYLES = {
   blueprint: {
     label: 'Blueprint', fov: 30, sky: '#0f3a6b', fog: '#0f3a6b', fogMul: 0.6, blue: 1, line: '#cfe8ff',
     trail: { sel: '#ffffff', amb: '#cfe8ff', ambA: 0.45 },
+    campus: ['#1b5596', '#1d5a9e', '#174a85', '#1b5596', '#0a2e5a', '#0a2e5a', '#2a6cb4', '#2a6cb4'],
     land: ['#103d70', '#103d70', '#11406f', '#0f3b6c', '#0f3a6b', '#12447a', '#123f72'],
     pal: ['#0f3a6b', '#174a85', '#2a6cb4', '#0a2e5a', '#0c3563', '#103d70', '#4d95dc', '#cfe8ff', '#000', '#1b5596', '#cfe8ff', '#0b2f58', '#1b5596', '#1d5a9e', '#174a85'], cloud: { lit: '#cfe8ff', shade: '#cfe8ff', alpha: 0.55, outline: 1 }, shadow: 0,
     ter: ['#0f3a6b', '#103d70', '#124275', '#14467a', '#174b80'],
@@ -121,7 +130,7 @@ const v3 = (c) => new THREE.Color(c)
 const worldMat = new THREE.ShaderMaterial({
   side: THREE.DoubleSide,
   uniforms: {
-    uPal: { value: Array.from({ length: 22 }, () => new THREE.Color()) },
+    uPal: { value: Array.from({ length: 30 }, () => new THREE.Color()) },
     uUrban: { value: null }, uUrbanBox: { value: new THREE.Vector4(0, 0, 1, 1) },     // building density -> built-up ground
     uBank: { value: new THREE.Vector4(-1e6, -1e6, 1e6, 1e6) }, uBankR: { value: 1e6 }, // where the map data stops
     uFloor: { value: new THREE.Color() }, uFloorOn: { value: 0 },                       // beyond it: the top of the cloud bank
@@ -143,7 +152,7 @@ const worldMat = new THREE.ShaderMaterial({
     }`,
   fragmentShader: /* glsl */ `
     uniform sampler2D uGlow; uniform float uGlowHalf; uniform sampler2D uUrban; uniform vec4 uUrbanBox; uniform vec4 uBank; uniform float uBankR; uniform vec3 uFloor; uniform float uFloorOn;
-    uniform vec4 uShadows[${MAX_SHADOWS}]; uniform vec3 uPal[22]; uniform sampler2D uWater; uniform float uWaterOn; uniform vec4 uWaterBox; uniform vec3 uTer[5]; uniform vec3 uSun, uSunCol, uAmb, uFogCol, uLine, uCam;
+    uniform vec4 uShadows[${MAX_SHADOWS}]; uniform vec3 uPal[30]; uniform sampler2D uWater; uniform float uWaterOn; uniform vec4 uWaterBox; uniform vec3 uTer[5]; uniform vec3 uSun, uSunCol, uAmb, uFogCol, uLine, uCam;
     uniform float uFogDen, uNight, uFlat, uBlue, uOriginElev;
     varying vec3 vW; varying vec3 vN; varying float vKind; varying float vShade; varying float vPw;
     vec3 gF; // fwidth(vW), taken once at the top of main: derivatives inside non-uniform branches are undefined
@@ -213,6 +222,7 @@ const worldMat = new THREE.ShaderMaterial({
         float m = texture2D(uWater, (vW.xz - uWaterBox.xy) / (uWaterBox.zw - uWaterBox.xy)).r;
         base = mix(base, uPal[11], smoothstep(0.35, 0.65, m));
       }
+      if (k == 2 && uBlue < 0.5) { float t = hash(vec2(vShade * 57.0, 3.0)); base *= t < 0.4 ? vec3(1.0) : t < 0.7 ? vec3(0.86, 0.87, 0.91) : t < 0.88 ? vec3(0.78, 0.74, 0.72) : vec3(0.93, 0.8, 0.74); } // roofs around the airport: a few felt and tile tones
       base *= 0.9 + 0.2 * vShade;
       float diff = max(dot(n, normalize(uSun)), 0.0);
       vec3 col = base * (uAmb * (0.7 + 0.3 * n.y) + uSunCol * diff);
@@ -223,6 +233,18 @@ const worldMat = new THREE.ShaderMaterial({
         col *= 1.0 - 0.09 * line;
         if (k == 13 && n.y > 0.7) col = mix(col, col * 1.06 + 0.03, 0.5);              // a touch of sheen
       }
+      if ((k == 23 || k == 24 || k == 25) && uBlue < 0.5) { // the campus: membrane sheets on roofs, ribs in cladding
+        if (n.y > 0.7) {
+          vec2 g = abs(fract(vW.xz / vec2(3.0, 9.0)) - 0.5), f = gF.xz / vec2(3.0, 9.0);
+          col *= 1.0 - 0.055 * max(smoothstep(0.46, 0.5, g.x) * (1.0 - smoothstep(0.1, 0.4, f.x)), smoothstep(0.48, 0.5, g.y) * (1.0 - smoothstep(0.1, 0.4, f.y)));
+          col *= 0.97 + 0.06 * patches(vW.xz, 11.0);
+        } else {
+          vec2 t2 = normalize(vec2(-n.z, n.x)); float fu = dot(abs(t2), gF.xz) / 1.2;
+          col *= 1.0 - 0.1 * smoothstep(0.3, 0.5, abs(fract(dot(vW.xz, t2) / 1.2) - 0.5)) * (1.0 - smoothstep(0.15, 0.5, fu));
+        }
+      }
+      if (k == 5 && vW.y > 4.0) col += uNight * vec3(0.12, 0.1, 0.07); // the top deck of a garage, under its lamps
+      if (k == 27) col += uNight * vec3(0.95, 0.72, 0.42) * 0.5; // garage decks and open hangar bays are lit
       if ((k == 1 || k == 9 || k == 6) && abs(n.y) < 0.3 && uBlue < 0.5) {
         vec2 t2 = normalize(vec2(-n.z, n.x)), cell;
         vec3 w = windows(k, dot(vW.xz, t2), vW.y, dot(abs(t2), gF.xz), cell);
@@ -505,6 +527,16 @@ const inside = ([x, z], r) => { let c = false; for (let i = 0, j = r.length - 1;
 const centroid = (r) => [r.reduce((s, p) => s + p[0], 0) / r.length, r.reduce((s, p) => s + p[1], 0) / r.length]
 const rand = (i) => { const x = Math.sin(i * 12.9898) * 43758.5453; return x - Math.floor(x) }
 
+// Every parked car in one draw call per part: a painted body and a dark cabin (traffic.js has the ones that move)
+function parkedCars(spots) {
+  const list = TOUCH ? spots.filter((_, i) => i % 2) : spots, g = new THREE.Group(), M = new THREE.Matrix4(), c = new THREE.Color(), PAINT = ['#eceef0', '#eceef0', '#c9ccd1', '#8c9098', '#3c4048', '#3c4048', '#2f4f86', '#a13a34', '#6d7a70', '#c9b48c']
+  const mesh = (geo, mat) => { const m = new THREE.InstancedMesh(geo, mat, list.length); m.frustumCulled = false; m.renderOrder = 1; g.add(m); return m }
+  const body = mesh(new THREE.BoxGeometry(4.5, 0.72, 1.82).translate(0, 0.68, 0), new THREE.MeshLambertMaterial()), cab = mesh(new THREE.CylinderGeometry(1.05, 1.62, 0.62, 4, 1).rotateY(Math.PI / 4).scale(1.02, 1, 0.74).translate(-0.25, 1.33, 0), new THREE.MeshLambertMaterial({ color: '#454b58', flatShading: true }))
+  list.forEach(([x, y, z, yaw], i) => { M.makeRotationY(yaw).setPosition(x, y, z); body.setMatrixAt(i, M); cab.setMatrixAt(i, M); body.setColorAt(i, c.set(PAINT[Math.floor(rand(i * 7 + 1) * PAINT.length)])) })
+  const colours = body.instanceColor
+  g.userData.style = (s) => { body.instanceColor = s.blue ? null : colours; body.material.color.set(s.blue ? '#6fa5e2' : '#ffffff'); cab.material.color.set(s.blue ? '#2a6cb4' : '#454b58'); body.material.emissive.set(s.blue ? '#3a75bd' : '#000000'); cab.material.emissive.set(s.blue ? '#1b4f8e' : '#000000'); body.material.needsUpdate = true }
+  return g
+}
 // ---------------------------------------------------------------- the airport
 // The parts of a taxiway polyline that are on the ground (flat asphalt is not drawn under an overpass deck or its ramps)
 function groundPieces(p, overpass) {
@@ -544,13 +576,18 @@ function buildAirport(ap, withGround = true, extra = null, land = null, overpass
   // vertex count and centroid: the rings carry no tags). Only where the airport is drawn with its real ground.
   const lms = withGround ? activeLandmarks(params) : []
   const replaced = (r) => lms.some(([, m]) => m.REPLACES.some(([n, [cx, cz]]) => Math.abs(r.length - n) <= 1 && Math.hypot(r.reduce((t, q) => t + q[0], 0) / r.length - cx, r.reduce((t, q) => t + q[1], 0) / r.length - cz) < 3))
+  const campus = [], lots = createLots(), parks = []
   const links = [], central = (r) => r.some((p) => Math.hypot(...p) < 1500) // small untagged buildings: maybe walkways over a road, so drawn once the roads are known
   ap.features.forEach((f, i) => {
     if (f.k === 'building' && Math.hypot(...f.p[0]) > CLIP) return
     const ring = f.closed ? f.p.slice(0, -1) : f.p
     if (f.closed && ring.length > 2 && replaced(ring)) return
     if (rail && f.k === 'building' && /^Terminal(s 5 6| 8)$/.test(f.n || '') && f.h === 7) return // AirTrain stations: airtrain.js
-    if (withGround && f.k === 'building' && f.closed && f.h === 7 && Math.abs(area(ring)) < 2600 && central(ring)) { links.push([area(ring) < 0 ? [...ring].reverse() : ring, i]); return }
+    if (rail && f.b === 'train_station') return
+    if (withGround && f.k === 'building' && f.closed && (f.h === 7 || f.b === 'bridge') && f.b !== 'storage_tank' && f.b !== 'roof' && Math.abs(area(ring)) < 2600 && central(ring)) { links.push([area(ring) < 0 ? [...ring].reverse() : ring, i]); return }
+    if (withGround && f.c && f.closed && ring.length > 2 && /^(building|hangar|office)$/.test(f.k)) { // the airport's own: buildings.js, once the roads are known
+      const r = area(ring) < 0 ? [...ring].reverse() : ring, h = f.k === 'hangar' && f.h < 10 ? 16 : f.h; campus.push([f, r, f.h, rand(i)]); roofs.mark(r, h + 3); prisms.push([r, h]); return
+    }
     switch (f.k) {
       case 'apron': if (f.closed && ring.length > 2) { L.apron.polygon(ring, 0.2, 5, rand(i)); aprons.push(ring) } break
       case 'taxiway': taxis.push(f.p); break
@@ -594,7 +631,9 @@ function buildAirport(ap, withGround = true, extra = null, land = null, overpass
     const ring = open(f.ring), holes = f.holes.map(open)
     if (ring.length < 3 || Math.hypot(...ring[0]) > CLIP || replaced(ring)) continue
     if (f.k === 'apron') { L.apron.polygon(ring, 0.2, 5, 0.5, holes); aprons.push(ring) }
-    else if (f.k === 'parking' && !(f.n?.includes('Garage') || f.h !== 7)) L.parking.polygon(ring, 0.05, 5, 0.3, holes)
+    else if (f.k === 'parking' && !(f.n?.includes('Garage') || f.h !== 7)) { L.parking.polygon(ring, 0.05, 5, 0.3, holes); if (withGround && Math.hypot(...ring[0]) < 3400) parks.push([ring, holes, rand(i)]) }
+    else if (withGround && f.c && f.k === 'parking') { if (!prisms.some(([r]) => inside(centroid(ring), r))) { const r = ccw(ring); campus.push([f, r, f.h, rand(i)]); roofs.mark(r, f.h + 4); prisms.push([r, f.h]) } }
+    else if (withGround && f.c && f.k !== 'terminal' && f.k !== 'parking') { if (!prisms.some(([r]) => inside(centroid(ring), r))) { const r = ccw(ring), h = f.k === 'hangar' && f.h < 10 ? 16 : f.h; campus.push([f, r, f.h, rand(i)]); roofs.mark(r, h + 3); prisms.push([r, h]) } }
     else { // terminal / hangar / garage: extrude, unless it's a part already drawn from the way data
       if (prisms.some(([r]) => inside(centroid(ring), r))) continue
       const r = ccw(ring), h = f.k === 'terminal' ? (f.h > 8 ? f.h : 22) : f.k === 'hangar' ? Math.max(f.h, 18) : f.h
@@ -604,22 +643,34 @@ function buildAirport(ap, withGround = true, extra = null, land = null, overpass
     }
   }
   for (const [, m] of lms) { // the modules draw origin-relative with b.tri/b.quad(…, kind[, shade]); the scene's Builder wants a shade
-    m.default(placedShaded(landmarkBuilder(b), m.ORIGIN[0], m.ORIGIN[1]), rail ? { skip: ['station', 'annex'] } : {}) // the stations are airtrain.js's
+    m.default(placedShaded(landmarkBuilder(b), m.ORIGIN[0], m.ORIGIN[1]), { skip: [...(rail ? ['station', 'annex'] : []), 'garage'] }) // the stations are airtrain.js's
     for (const [r, h] of m.PRISMS()) { roofs.mark(r, h); prisms.push([r, h]) }
   }
   // roads, runways and taxiways with their markings (markings.js): flat layers, drawn in the order of L's keys
   const runways = mergeRunways(ap.features)
-  const onApron0 = (p) => aprons.some((r) => inside(p, r))
+  const indexed = (rings) => { // is a point in any of the rings? (a 40 m grid of the rings that touch each square)
+    const G = new Map(), C = 40
+    for (const r of rings) { const xs = r.map((p) => p[0]), zs = r.map((p) => p[1]); for (let i = Math.floor(Math.min(...xs) / C); i <= Math.floor(Math.max(...xs) / C); i++) for (let j = Math.floor(Math.min(...zs) / C); j <= Math.floor(Math.max(...zs) / C); j++) { const k = i * 65536 + j; (G.get(k) || G.set(k, []).get(k)).push(r) } }
+    return (p) => (G.get(Math.floor(p[0] / C) * 65536 + Math.floor(p[1] / C)) || []).some((r) => inside(p, r))
+  }
+  const onApron0 = indexed(aprons)
+  { const g = lms.find(([n]) => n === 't5'); if (g) { const [r, h] = g[1].PRISMS()[3]; campus.push([{ k: 'parking', n: 'Yellow Parking Garage' }, ccw(r), h, 0.37]) } } // the garage by Terminal 5 matches the others
   const plain = links.length ? tidyRoads(roads, onApron0) : [], solid = links.filter(([r]) => !walkwayBase(r, plain)).map(([r]) => r)
   const net = tidyRoads(roads, onApron0, [...prisms.filter(([r, h]) => h > 7 && central(r)).map(([r]) => r), ...solid])
   grp.userData.roads = net // traffic drives on exactly what is drawn
   computeRoadHeights(net)
   const track = rail && prepareRail(rail, net); grp.userData.rail = track
-  for (const [r, i] of links) { // walkways stand above the road on posts; the rest are ordinary little buildings
-    const base = walkwayBase(r, net)
-    b.extrude(r, base, base ? 4 : 7, 1, 2, rand(i), !!base); if (base) b.polygon(r, base, 1, 0.2)
+  const roadSpace = clearance(net, (r) => r.w / 2 + 0.4, 0, 0), built0 = indexed(prisms.map(([r]) => r).filter((r) => Math.hypot(...r[0]) < 3700)), built = (x, z) => built0([x, z])
+  const ctx = { onApron: onApron0, lots, free: ([x, z]) => roadSpace.top(x, z, 0.5) === -Infinity && !built(x, z), lamp: (x, y, z) => lights.add(x, y, z, LAMP.white, 1.6), beacon: (x, y, z) => lights.add(x, y, z, LAMP.red, 2.4), pool: (x, z) => lights.pool(x, z, 16, true, 0.5), flood: (x, y, z, px, pz) => { lights.add(x, y, z, LAMP.flood, 1.8); lights.pool(px, pz, 34, true, 0.36) } }
+  lots.lamp = (x, z) => { if (Math.hypot(x, z) > 3000) return; b.box([x - 0.12, z], [x + 0.12, z], 0.24, 0, 9, 12, 12, 0.3); b.box([x - 1.3, z], [x + 1.3, z], 0.3, 8.8, 9.05, 12, 12, 0.4); lights.add(x, 8.7, z, LAMP.white, 1.6); lights.pool(x, z, 27, true, 0.4) }
+  for (const [r, i] of links) { // walkways stand above the road, glazed; the rest are ordinary little buildings
+    const base = walkwayBase(r, net), f = ap.features[i]
+    if (base) { b.extrude(r, base, 0.6, CONC, null, 0.6); b.extrude(r, base + 0.6, 2.8, 6, null, 0.6, true); b.extrude(r, base + 3.4, 0.6, CONC, ROOF, 0.7); b.polygon(r, base, CONC, 0.2) } else drawBuilding(b, f, r, f.h, rand(i), ctx)
     roofs.mark(r, base + (base ? 4 : 7)); prisms.push([r, base + (base ? 4 : 7)])
   }
+  for (const [f, r, h, seed] of campus) drawBuilding(b, f, r, h, seed, ctx)
+  { let bays = 0; const aisles = net.filter((w) => w.hw === 'service'); const taken = (x, z) => roadSpace.top(x, z, -0.6) > -Infinity || built(x, z); bays += drawAisles(L.parking, net.filter((w) => w.pa && !w.tunnel && !w.bridge), parks, (p) => taken(...p) || onApron0(p), lots); for (const [r, holes, seed] of parks) bays += drawLot(L.parking, r, holes, aisles, (x, z) => roadSpace.top(x, z, -0.6) > -Infinity || built(x, z), lots, seed); if (params.has('debug')) console.log('campus:', campus.length, 'buildings,', bays, 'bays,', lots.cars.length, 'parked cars') }
+  grp.userData.parked = parkedCars(lots.cars); grp.add(grp.userData.parked)
   { // openings where a road or the train runs through a building
     const through = net.filter((r) => !r.tunnel && r.line.some((p) => Math.hypot(...p) < 1500) && !(r.hw === 'service' && r.line.filter(onApron0).length > r.line.length / 2))
     const n = cutOpenings(b, [clearance(through, (r) => r.w / 2 + 0.3, 0.6, 4.7), ...(track ? [track.space] : [])]); if (params.has('debug')) console.log('openings cut in', n, 'faces')
@@ -1093,7 +1144,7 @@ function styleWorld(w, s) {
 function applyStyle(key) {
   style = key
   const s = STYLES[key], u = worldMat.uniforms
-  s.pal.forEach((c, i) => u.uPal.value[i].set(c)); s.land.forEach((c, i) => u.uPal.value[15 + i].set(c)); s.ter.forEach((c, i) => u.uTer.value[i].set(c))
+  s.pal.forEach((c, i) => u.uPal.value[i].set(c)); s.land.forEach((c, i) => u.uPal.value[15 + i].set(c)); s.campus.forEach((c, i) => u.uPal.value[22 + i].set(c)); s.ter.forEach((c, i) => u.uTer.value[i].set(c))
   // beyond the data edge the ground takes the colour of the cloud bank's tops, so gaps between clouds show more cloud
   u.uFloor.value.set(s.cloud.shade).lerp(new THREE.Color(s.cloud.lit), s.cloud.outline ? 0 : 0.62); u.uFloorOn.value = s.cloud.outline ? 0 : 1
   // the furthest you can zoom out: the same framing in every style (narrow lenses may stand further back)
@@ -1107,7 +1158,7 @@ function applyStyle(key) {
   const dark = s.night || s.blue
   minimap.setColors({ sea: s.pal[11], land: dark ? s.pal[6] : s.pal[1], coast: s.pal[4], route: s.blue ? '#ffffff' : '#ff6b4a',
     text: dark ? '#e6eefc' : '#1d2733', grid: dark ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.35)' })
-  jfkWorld.userData.setCast(s.cast ? s.sun : null)
+  jfkWorld.userData.setCast(s.cast ? s.sun : null); jfkWorld.userData.parked.userData.style(s)
   trails.solid.mat.uniforms.uColor.value.set(s.trail.sel)
   trails.amb.mat.uniforms.uColor.value.set(s.trail.amb); trails.amb.mat.uniforms.uOp.value = s.trail.ambA
   sunLight.position.set(...s.sun); sunLight.color.set(s.sunCol[0]); sunLight.intensity = Math.PI * s.sunCol[1] * (s.night ? 0.6 : 1)

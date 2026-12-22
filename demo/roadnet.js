@@ -65,7 +65,7 @@ function stitch(roads, inBuilding) {
 }
 
 function merge(roads) {
-  const same = (a, b) => ['hw', 'nl', 'oneway', 'bridge', 'tunnel', 'layer'].every((k) => (a[k] || 0) === (b[k] || 0))
+  const same = (a, b) => ['pa', 'hw', 'nl', 'oneway', 'bridge', 'tunnel', 'layer'].every((k) => (a[k] || 0) === (b[k] || 0))
   const inc = incidence(roads), ends = new Map()
   const add = (id, r) => { let l = ends.get(id); if (!l) ends.set(id, l = new Set()); l.add(r) }
   for (const r of roads) { add(r.nodes[0], r); add(r.nodes.at(-1), r) }
