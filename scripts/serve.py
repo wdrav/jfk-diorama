@@ -21,7 +21,7 @@ Ground traffic more than 5 km from JFK (LaGuardia, mostly) is dropped; everythin
 Parked-plane memory: many aircraft switch their transponder off at the gate, so they vanish from the feeds the moment
 they park. When a plane is heard stopped at a JFK stand, it's remembered; once it goes quiet it keeps being served
 where it was last heard, flagged `remembered` with `age` = seconds since. It's forgotten when it's heard moving or
-airborne, when another plane is heard on the same stand, or after 3 hours. Kept in cache/parked.json across restarts.
+airborne, when another plane is heard on the same stand, or after 12 hours. Kept in cache/parked.json across restarts.
 """
 import http.server, functools, os, sys, json, time, threading, urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -38,7 +38,7 @@ EVERY = {"adsb.fi": 2, "adsb.lol": 180}  # seconds between requests to each feed
 BACKOFF, KEEP = 30, 60                    # after an error, wait 30 s; reuse a feed's last good reply for up to 60 s
 GROUND_KM = 5                             # ground traffic beyond this is another airport
 TRACK_CAP, TRACK_FORGET, TRACK_BEAT = 4000, 15 * 60, 60  # points kept per plane (~3 h at 5 s), forget a plane this long after it was last heard, heartbeat for a parked one (s)
-REMEMBER_H, STAND_M, SAME_STAND_M = 3, 45, 30
+REMEMBER_H, STAND_M, SAME_STAND_M = 12, 45, 30
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 MEMORY_FILE = os.path.join(ROOT, "cache", "parked.json")
 UA = {"User-Agent": "tiny-skyline (personal, non-commercial)"}

@@ -81,7 +81,9 @@ export function createMotion(ground) {
         if (td > -500 && td < 1700) { const A = m.app && m.app.r === rw.r ? m.app : (m.app = { r: rw.r, ux: rw.ux, uz: rw.uz, x0: along === rw.s ? rw.r.p0[0] : rw.r.p1[0], z0: along === rw.s ? rw.r.p0[1] : rw.r.p1[1], n: 0, td: 0 }); A.n++; A.td += (td - A.td) / Math.min(A.n, 8) }
       } else if (m.app && ((a.vs || 0) > 500 || !rw)) m.app = null // going around, or never landing here
     } else if (m.app && a.ground && v < 25) m.app = null
-    K.push({ t, tc: t, x, z, rx, rz, h, vs: (a.vs || 0) * 0.00508, v: still ? 0 : v, dx, dz, g: a.ground, still, park, on })
+    // the way the nose points: on the ground the feed's heading is the aircraft's, even while a tug pushes it backwards
+    const nose = a.ground && !park && !on && v < 8 && a.track != null ? [tx, tz] : null
+    K.push({ t, tc: t, x, z, rx, rz, nose, h, vs: (a.vs || 0) * 0.00508, v: still ? 0 : v, dx, dz, g: a.ground, still, park, on })
     if (K.length > 14) K.splice(0, K.length - 14)
     retime(m)
   }
@@ -137,7 +139,7 @@ export function createMotion(ground) {
     const cx = (k.x - m.x) / chord, cz = (k.z - m.z) / chord, slow = k.g && k.v < 16 && m.v < 16 && m.h === 0
     let back = false
     if (slow) {
-      back = !k.park && k.v < 4 && m.v < 4 && cx * m.dx + cz * m.dz < -0.3 && chord < 120 // pushed back from the gate: tail first
+      const n = k.nose || (m.back ? null : [m.dx, m.dz]); back = !k.park && k.v < 5 && m.v < 5 && (n ? cx * n[0] + cz * n[1] < -0.3 : true) && chord < 120 // pushed back from the gate: tail first
       const via = !back && chord > 25 ? ground.route(m.x, m.z, k.x, k.z) : null
       if (via) P = [[m.x, m.z], ...via, [k.x, k.z]]
       else if (m.v < 0.5 && !k.park || back) P = [[m.x, m.z], [k.x, k.z]]
@@ -147,6 +149,7 @@ export function createMotion(ground) {
       if (bx * cx + bz * cz < 0.2) { bx = cx; bz = cz }
       P = curve(m.x, m.z, m.dx, m.dz, k.x, k.z, bx, bz)
     }
+    m.back = back; if (back) m.nose = k.nose
     const S = table(P), L = S.at(-1), vmax = slow ? clamp(Math.max(m.v, k.v, 6) * 1.5, 9, 17) : Math.max(m.v, k.v) * 1.2 + 4
     // On the ground and far behind after a gap in the reports: don't crawl after them through everyone else; fade out here and in where it really is
     if (k.g && m.h === 0 && L - vmax * D > 40) { m.jump = true; m.leg = { ...hold(m, T, k, 2), D: FADE, fade: true }; return }
@@ -165,7 +168,7 @@ export function createMotion(ground) {
     const sh = (k.h - m.h) / D; let w1 = 0
     if (k.h > 0) { const s2 = next ? (next.h - k.h) / Math.max(0.5, next.tc - k.tc) : sh; w1 = sh * s2 > 0 ? 2 * sh * s2 / (sh + s2) : 0; if (k.vs * sh > 0) w1 = (w1 + clamp(k.vs, -3 * Math.abs(sh), 3 * Math.abs(sh))) / 2 }
     m.up = v1 > m.v + 1 || m.up && v1 > m.v - 1 // speeding up: a take-off roll, if fast
-    m.leg = { t0: T, D, P, S, L, i: 1, v0: Math.min(m.v, sec * 3), v1, h0: m.h, h1: k.h, w0: clamp(m.vh, -3 * Math.abs(sh) - 1, 3 * Math.abs(sh) + 1), w1, back, park: k.park, k, s: 0, slow }
+    m.leg = { t0: T, D, P, S, L, i: 1, v0: Math.min(m.v, sec * 3), v1, h0: m.h, h1: k.h, w0: clamp(m.vh, -3 * Math.abs(sh) - 1, 3 * Math.abs(sh) + 1), w1, park: k.park, k, s: 0, slow }
   }
   const hold = (m, T, k, D) => ({ t0: T, D: Math.max(0.5, Math.min(D, 2)), hold: true, park: k?.park, h0: m.h, h1: m.h, k })
   // No news yet (or it is behind us): carry on for a second at a time. In the air at the same speed; on the ground easing to a stop.
@@ -208,9 +211,10 @@ export function createMotion(ground) {
     if (dt > 0) { const w = (m.y - (m.y0 ?? m.y)) / dt; m.vy = m.fresh ? 0 : w } m.y0 = m.y
     // heading and attitude, eased (time constants in seconds, so the same at any frame rate)
     const g = m.leg; let fx = m.dx, fz = m.dz
-    if (g.park && (g.hold || g.L - g.s < 12)) { fx = g.park.dx; fz = g.park.dz } else if (g.back) { fx = -fx; fz = -fz }
+    if (g.park && (g.hold || g.L - g.s < 12)) { fx = g.park.dx; fz = g.park.dz } else if (m.back) { const n = m.nose; fx = n ? n[0] : -fx; fz = n ? n[1] : -fz } // still so while it waits for the tug to leave
     let dy = Math.PI / 2 - Math.atan2(fx, -fz) - m.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy))
-    m.yaw += m.fresh ? dy : dy * (1 - Math.exp(-dt / (m.y > 0 ? 0.5 : 0.35)))
+    const most = m.y > 0 || m.v > 25 ? Infinity : 28 * D2R * Math.max(dt, 0) // on the ground nothing this big spins faster than about 28 degrees a second
+    m.yaw += m.fresh ? dy : clamp(dy * (1 - Math.exp(-dt / (m.back ? 2 : m.y > 0 ? 0.5 : 0.35))), -most, most)
     const kt = m.v / KT, up = ss(m.y, 0, 10), vy = m.vy ?? 0, want = m.y > 0 || vy > 0.5 ? clamp(Math.atan2(vy, Math.max(m.v, 30)) + 0.09 - 0.05 * ss(kt, 180, 260) + (vy < -0.2 ? 0.05 * (1 - ss(m.y, 2, 16)) : 0), -0.2, 0.35) * (vy < 0 && m.y > 0.15 ? 1 : Math.max(up, ss(vy, 0.3, 3))) : 0 // nose up a little more in the flare, then down onto the nose wheel
     // two easings in a row, so even the start of the rotation is gradual
     const e = m.fresh ? 1 : 1 - Math.exp(-dt / 0.55); m.p1 = (m.p1 ?? 0) + (want - (m.p1 ?? 0)) * e; m.pitch += (m.p1 - m.pitch) * e

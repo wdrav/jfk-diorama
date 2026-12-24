@@ -27,7 +27,7 @@ const FEEDS = {
 const EVERY = { 'adsb.fi': 2, 'adsb.lol': 10 } // seconds between requests to each feed (adsb.lol answers 429 if pushed)
 const BACKOFF = 30, KEEP = 60, GROUND_KM = 5    // after an error wait 30 s; reuse a feed's last good reply up to 60 s
 const TRACK_CAP = 2400, TRACK_FORGET = 15 * 60, TRACK_BEAT = 60
-const REMEMBER_H = 3, STAND_M = 45, SAME_STAND_M = 30
+const REMEMBER_H = 12, STAND_M = 45, SAME_STAND_M = 30
 // SAVE_S: tracks are written to storage every 5 min (one row per moving plane per save, ~20k rows/day; every minute
 // came close to the free plan's 100k rows written per day). A restart loses at most the last 5 min of paths.
 const SAMPLE_S = 5, IDLE_S = 15 * 60, SAVE_S = 300, PUSH_FRESH_S = 20 // a relay push counts as current for 20 s

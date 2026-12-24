@@ -843,6 +843,7 @@ function pitchFor(a, sp, vy) {
   const aoa = (a.gs || 0) < 200 ? 0.09 : 0.04
   return THREE.MathUtils.clamp(gamma + aoa, -0.2, 0.35)
 }
+const ago = (sec) => (sec < 3600 ? `${Math.max(1, Math.round(sec / 60))} min` : `${Math.floor(sec / 3600)} h ${Math.round((sec % 3600) / 60)} min`)
 function createFleet(world, snap, ground) {
   const grp = new THREE.Group(), list = [], byHex = new Map()
   const motion = ground ? createMotion(ground) : null, ease = THREE.MathUtils.smoothstep
@@ -856,9 +857,20 @@ function createFleet(world, snap, ground) {
     // one plane per stand: not one that is taken, nor one whose line crosses a plane already parked next to it
     const at = (s) => ({ x: s.gate[0] - s.dir[0] * (L * 0.45 + 6), z: s.gate[1] - s.dir[1] * (L * 0.45 + 6), yaw: Math.atan2(-s.dir[1], s.dir[0]) })
     const free = (s) => { const me = at(s); return !list.some((q) => q !== p && q.pose && !q.hidden && crosses(me, L, q.pose, dims(q.a.type, q.a.cat)[0])) }
-    const stand = snap && a.ground && (a.gs || 0) < 3 && snap(x, z, free)
+    // Parked planes report from up to 28 m behind where they are drawn; ones that pause on the ramp (pushed back, or waiting to go in) from 41 m or
+    // more. So only the first kind goes to the stand. One gone quiet out there is given 10 minutes: by then it has parked or left.
+    const back = (s) => { const q = at(s), dx = x - q.x, dz = z - q.z; return [dx * s.dir[0] + dz * s.dir[1], dz * s.dir[0] - dx * s.dir[1]] } // [ahead of, beside] its place there
+    const there = (s) => { const [along, side] = back(s); return Math.hypot(Math.min(along, 0), side) < 36 || a.remembered && a.age > 600 }
+    let stand = snap && a.ground && (a.gs || 0) < 3 && snap(x, z, (s) => there(s) && free(s))
+    if (!a.ground || (a.gs || 0) > 6) p.pushed = false
+    const gone = a.remembered && a.age > 3 * 3600 && !(snap && snap(x, z, (s) => Math.hypot(Math.min(back(s)[0], 0), back(s)[1]) < 36)) // last heard out on the ramp, hours ago: it isn't there
+    if (gone) stand = null
+    if (stand && !a.remembered) { // rolling backwards out of it: the push has begun, so follow the plane from here on
+      const along = back(stand)[0]; if (p.pose && p.along - along > 8 && a.gs >= 1) p.pushed = true
+      p.along = p.pose ? Math.max(p.along ?? along, along) : along; if (p.pushed) stand = null
+    }
     p.pose = stand ? at(stand) : null
-    p.hidden = !!a.remembered && !stand && !!snap(x, z) // a remembered plane whose stand has a newer one on it: it has left
+    p.hidden = gone || !!a.remembered && !stand && !p.pushed && !!snap?.(x, z, there) // a remembered plane whose stand has a newer one on it: it has left
     if (stand) {
       x = stand.gate[0] - stand.dir[0] * (L * 0.45 + 6); z = stand.gate[1] - stand.dir[1] * (L * 0.45 + 6)
       a.track = track = (THREE.MathUtils.radToDeg(Math.atan2(stand.dir[0], -stand.dir[1])) + 360) % 360
@@ -876,9 +888,8 @@ function createFleet(world, snap, ground) {
     p.yaw = THREE.MathUtils.degToRad(90 - (track || 0))
     p.pitch = pitchFor(a, sp, vy)
   }
-  const ago = (sec) => (sec < 3600 ? `${Math.max(1, Math.round(sec / 60))} min` : `${Math.floor(sec / 3600)} h ${Math.round((sec % 3600) / 60)} min`)
-  const label = (a) => `${a.cs || a.reg || a.hex} · ${a.type || '?'}` + (a.remembered ? ` · ${ago(a.age)} ago` : '')
-  const cls = (a) => (a.remembered ? 'lbl ghost' : 'lbl')
+  const label = (a) => `${a.cs || a.reg || a.hex} · ${a.type || '?'}` + (a.parked || a.remembered ? ' · Parked' : '')
+  const cls = (a) => (a.parked || a.remembered ? 'lbl ghost' : 'lbl')
 
   // Each plane's track since we started following it (or since serve.py did): flat [t, x, y, z, ground] per point (HS numbers),
   // oldest first, t on the page clock. A point is added per report if it moved >= 8 m, took off / landed, or HIST_BEAT s passed.
@@ -920,13 +931,13 @@ function createFleet(world, snap, ground) {
   }
   function add(a, tRef) {
     const m = buildAircraft(a.type, a.cat, a.cs)
-    const el = document.createElement('div'); el.className = cls(a); el.textContent = label(a); labelsEl.appendChild(el)
+    const el = document.createElement('div'); labelsEl.appendChild(el)
     const p = { m, el, a, ref: new THREE.Vector3(), v: new THREE.Vector3(), corr: new THREE.Vector3(), tRef, tCorr: 0, lastSeen: tRef }
     m.userData.ac = a
     if (fleet.live && motion) { p.mo = motion.create(); p.gear = !!a.ground }
     const old = lost.get(a.hex); lost.delete(a.hex)
     p.hist = old && tRef - old[1] < LOST_KEEP ? old[0] : stash.get(a.hex) || []; stash.delete(a.hex)
-    place(p, a); if (p.mo) news(p, a, tRef); record(p, tRef)
+    place(p, a); el.className = cls(a); el.textContent = label(a); if (p.mo) news(p, a, tRef); record(p, tRef)
     if (params.has('seedtrail') && !a.ground) seedHistory(p, tRef) // DEBUG: fake a past track so headless shots have a trail
     m.position.copy(p.ref); m.rotation.y = p.yaw; m.rotation.z = p.pitch
     if (p.mo) fleet.position(p, performance.now() / 1000, m.position)
@@ -1391,7 +1402,7 @@ function refreshPanel() {
   const sel = selected?.p, fx = $('#fx')
   if (!sel || !fx) return
   const a = sel.d ?? sel.a, vs = a.vs || 0
-  const where = a.remembered ? `Parked · last heard ${Math.round(a.age / 60)} min ago` : a.ground ? 'On the ground'
+  const where = a.remembered ? `Parked · last heard ${ago(a.age)} ago` : a.ground ? 'On the ground'
     : Math.round(a.alt_ft).toLocaleString() + ' ft' + (vs > 300 ? ' ↑' : vs < -300 ? ' ↓' : '')
   fx.textContent = `${where} · ${Math.round(a.gs || 0)} kt · feed ${a.feed}`
   const r = selected.route
@@ -1559,15 +1570,16 @@ function updateTrails(now, nowS) {
   if (L) solid.seg(L[0], L[1], L[2], c.x, (sel.d ?? sel.a).ground ? floorAt(c.x, c.z) : Math.max(c.y, floorAt(c.x, c.z)), c.z, L[3], trailFade(c.x, c.z))
   solid.done()
 }
-// Plane names: where they would pile up (low views especially) the more useful one stays: the chosen plane, then live before remembered, then nearer.
+// Plane names: where they would pile up (low views especially) the more useful one stays: the chosen plane, then moving before parked, then nearer.
 // One that is already showing gets a head start, so they don't flicker.
 const labelOrder = [], labelBox = []
-function placeLabels() {
+function placeLabels(signs) {
   labelOrder.length = labelBox.length = 0
-  for (const p of fleet.list) if (p.lx !== null && p.lx !== undefined) { p.lw ||= p.el.offsetWidth || 0; p.lp = (p === selected?.p ? -1e9 : 0) + (p.a.remembered ? 1500 : 0) + p.ld * (p.lshown ? 0.8 : 1); labelOrder.push(p) }
+  for (const [x, y, w] of signs) labelBox.push([x, y + 3, w, 24]) // terminal signs come first: [middle x, y, half width, reach up or down]
+  for (const p of fleet.list) if (p.lx !== null && p.lx !== undefined) { p.lw ||= p.el.offsetWidth || 0; p.lp = (p === selected?.p ? -1e9 : 0) + (p.a.parked || p.a.remembered ? 1500 : 0) + p.ld * (p.lshown ? 0.8 : 1); labelOrder.push(p) }
   labelOrder.sort((a, b) => a.lp - b.lp)
   for (const p of fleet.list) p.lnext = false
-  for (const p of labelOrder) { const w = (p.lw || 90) / 2 + 2; if (labelBox.some((q) => Math.abs(q[0] - p.lx) < w + q[2] && Math.abs(q[1] - p.ly) < 15)) continue; labelBox.push([p.lx, p.ly, w]); p.lnext = true }
+  for (const p of labelOrder) { const w = (p.lw || 90) / 2 + 2; if (labelBox.some((q) => Math.abs(q[0] - p.lx) < w + q[2] && Math.abs(q[1] - p.ly) < q[3])) continue; labelBox.push([p.lx, p.ly, w, 15]); p.lnext = true }
   for (const p of fleet.list) {
     if (p.lnext) { p.el.style.left = `${p.lx}px`; p.el.style.top = `${p.ly}px` }
     if (p.lnext !== p.lshown) { p.lshown = p.lnext; p.el.style.display = p.lnext ? 'block' : 'none'; p.lw = 0 }
@@ -1642,7 +1654,6 @@ function frame(now) {
     p.lx = show && tmp.z < 1 && Math.abs(tmp.x) < 1.05 && Math.abs(tmp.y) < 1.05 ? (tmp.x + 1) / 2 * innerWidth : null; p.ly = (1 - tmp.y) / 2 * H; p.ld = d
   })
   ramp?.tick(now, fleet, S, camera.position)
-  placeLabels()
   const placed = [] // terminal signs: hidden off-screen or behind a higher-ranked sign, faded out when far away
   for (const t of terminalSigns) {
     tmp.copy(t.pos).project(camera)
@@ -1655,6 +1666,7 @@ function frame(now) {
       if (!t.w || t.w < 10) t.w = t.el.offsetWidth
     } else t.el.style.display = 'none'
   }
+  placeLabels(placed)
   updateTrails(now, nowS)
   updateHover()
 

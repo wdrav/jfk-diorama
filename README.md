@@ -34,7 +34,7 @@ work is no longer part of the page.
 - **Parked-plane memory.** Many airlines' aircraft switch their transponder off at the gate. The server remembers
   any plane it heard stopped at an OSM stand and keeps showing it there, with a faded label such as "38 min ago".
   A memory is dropped when the plane is heard moving or airborne, when another plane is heard on the same stand,
-  or after 3 hours. Parked planes snap to the stand's lead-in line.
+  or after 12 hours. Parked planes snap to the stand's lead-in line.
 - **Trails.** Every airborne plane has a faint trail. The selected plane's real track is drawn from the positions
   recorded while the page has been open. A dashed line continues toward its origin along the great circle.
 - **Flight panel and minimap.** Details for the selected plane, with *Zoom to plane* and *Follow*, and a minimap.
