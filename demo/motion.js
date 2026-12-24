@@ -19,11 +19,15 @@ export function crosses(p, lp, q, lq) {
 }
 const FADE = 0.35 // s
 const BRAKE = 2.8 // m/s2
+const TOUCH = 500 // m past the runway's end: a typical aiming point
 const TABLE = 24, GLIDE = Math.tan(3 * D2R), FLARE = 210 // m either side of the aiming point over which the descent rounds out
 
 export function createMotion(ground) {
   const runways = ground.runways, bases = []
   let base = 25 // what a barometric altimeter reads on the runway today, ft (they aren't pressure-corrected): learned from rolling planes
+  // Until one has been seen rolling (the page has just opened): planes on final all fly the same 3 degree slope, so how far out one is says how
+  // high it is, and its altimeter's error follows. Rough (touchdown points differ by a few hundred metres, ~50 ft), but the error can be 300 ft.
+  const slope = [], fromSlope = (alt, out) => { slope.push(alt - GLIDE * (out + TOUCH) / FT); if (slope.length > 15) slope.shift(); base = [...slope].sort((a, b) => a - b)[slope.length >> 1] }
   const learn = (alt) => { bases.push(alt); if (bases.length > 9) bases.shift(); base = [...bases].sort((a, b) => a - b)[bases.length >> 1] }
   // the runway a plane at (x, z) going (dx, dz) is on or lined up with: { r, lat, s, ux, uz (its direction of travel) }
   function runwayAt(x, z, dx, dz, wide, before) {
@@ -57,7 +61,12 @@ export function createMotion(ground) {
     if (dx === null || !a.ground && dx * tx + dz * tz > 0.7) { dx = tx; dz = tz }
     if (park) { dx = park.dx; dz = park.dz }
     // height above the field
-    let h = a.ground ? 0 : Math.max(0, ((a.alt_ft || 0) - base) * FT), on = false
+    let low = 0 // the least height it can have: on final it isn't far below the slope
+    if (!a.ground && v > 45 && v < 100 && (a.vs || 0) < -250) {
+      const rw = runwayAt(x, z, dx, dz, 60, 7000), out = rw ? -(rw.ux * rw.r.u[0] + rw.uz * rw.r.u[1] > 0 ? rw.s : rw.r.len - rw.s) : 0
+      if (out > 800) { if (!bases.length && a.alt_ft < 2500) fromSlope(a.alt_ft || 0, out); low = GLIDE * out * 0.7 }
+    }
+    let h = a.ground ? 0 : Math.max(low, ((a.alt_ft || 0) - base) * FT), on = false
     const rx = x, rz = z
     if (!still && v > 15) {
       const rw = runwayAt(x, z, dx, dz, 60, 900)
@@ -205,7 +214,7 @@ export function createMotion(ground) {
     m.gw = clamp((m.gw ?? 0) + (app ? dt / 7 : -dt / 4), 0, 1)
     if (app) { const e = 1 - Math.exp(-dt / 3); if (m.td == null || m.last !== app.r) m.td = m.td1 = app.td; m.td1 += (app.td - m.td1) * e; m.td += (m.td1 - m.td) * e; m.last = app.r; m.gl = app }
     if (m.gw > 0 && m.gl) {
-      const g = m.gl, d = clamp(m.td, 150, 1100) - ((m.x - g.x0) * g.ux + (m.z - g.z0) * g.uz), H = d > FLARE ? GLIDE * d : d < -FLARE ? 0 : GLIDE * (d + FLARE) ** 2 / (4 * FLARE), W = ss(m.gw, 0, 1)
+      const g = m.gl, d = (m.aim = clamp(m.td, 150, 1100)) - ((m.x - g.x0) * g.ux + (m.z - g.z0) * g.uz), H = d > FLARE ? GLIDE * d : d < -FLARE ? 0 : GLIDE * (d + FLARE) ** 2 / (4 * FLARE), W = ss(m.gw, 0, 1)
       m.y = m.h + (H - m.h) * W
     } else m.y = m.h
     if (dt > 0) { const w = (m.y - (m.y0 ?? m.y)) / dt; m.vy = m.fresh ? 0 : w } m.y0 = m.y
