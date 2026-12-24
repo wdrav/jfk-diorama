@@ -135,7 +135,7 @@ export default function build(b, opts = {}) {
       const a = SL[j], c = SL[j + 1]
       F([W(HU1, V(a), 0), W(HU1, V(c), 0), W(HU1, V(c), prof(c)), W(HU1, V(a), prof(a))], 14, DU, 0.45)
       F([W(HU0, V(a), ys(HU0, (a + c) / 2)), W(HU0, V(c), ys(HU0, (a + c) / 2)), W(HU0, V(c), prof(c)), W(HU0, V(a), prof(a))], 14, NU, 0.45)
-      for (const [u, d, dd] of [[HU1, DU, -1], [HU0, NU, 1]]) F([W(u, V(a), prof(a) + 0.15), W(u, V(c), prof(c) + 0.15), W(u + dd * 1.4, V(c), prof(c) + 0.15), W(u + dd * 1.4, V(a), prof(a) + 0.15)], 10, UP, 0.75)
+      for (const [u, dd] of [[HU1, -1], [HU0, 1]]) F([W(u, V(a), prof(a) + 0.15), W(u, V(c), prof(c) + 0.15), W(u + dd * 1.4, V(c), prof(c) + 0.15), W(u + dd * 1.4, V(a), prof(a) + 0.15)], 10, UP, 0.75)
     }
     F([W(HU1, VS, 0), W(HU1, VS - 4, 0), W(HU1, VS - 4, prof(S0)), W(HU1, VS, 8)], 14, DU, 0.45)
     F([W(HU0, VS, TIP_H), W(HU0, VS - 4, TIP_H), W(HU0, VS - 4, prof(S0)), W(HU0, VS, 8)], 14, NU, 0.45)

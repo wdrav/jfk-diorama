@@ -1,7 +1,7 @@
 // TWA Flight Center (Eero Saarinen, 1962) + TWA Hotel wings (2019), JFK. See twa.spec.md for sources, measurements and estimates.
 // Origin = ground level at O = scene coords [24, -495] (centre of OSM way 284907419). World axes: +x east, +z south, +y up.
 // To place in the scene without rotation: translate by [24, -495] (opts.at = [24, -495]), or call build(placed(b, 24, -495)).
-import { placed, face, loft, strip, box, frustum, tube, extrudeRing, scanX, ringOut, smooth, UP, DOWN, away } from './kit.js'
+import { placed, face, loft, strip, box, frustum, tube, extrudeRing, scanX, ringOut, smooth, UP, DOWN } from './kit.js'
 
 export const ORIGIN = [24, -495]
 export const FOOTPRINT = () => TWA.map((p) => [...p]) // the OSM ring relative to ORIGIN

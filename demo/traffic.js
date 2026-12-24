@@ -76,11 +76,9 @@ function buildAirside(apFeatures, features, runways) {
   const segG = new Map(), polyG = new Map()
   const add = (g, i, j, o) => { const k = key(i, j); let a = g.get(k); if (!a) g.set(k, a = []); a.push(o) }
   const cells = (x0, z0, x1, z1, pad, fn) => { for (let i = Math.floor((x0 - pad) / CELL); i <= Math.floor((x1 + pad) / CELL); i++) for (let j = Math.floor((z0 - pad) / CELL); j <= Math.floor((z1 + pad) / CELL); j++) fn(i, j) }
-  const strips = [] // [ax,az,bx,bz,halfWidth]
   const addStrip = (a, b, hw) => { const s = [a[0], a[1], b[0], b[1], hw]; cells(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1]), hw + NEAR, (i, j) => add(segG, i, j, s)) }
   for (const f of apFeatures) if (f.k === 'taxiway' && f.p?.length > 1) for (let i = 0; i < f.p.length - 1; i++) addStrip(f.p[i], f.p[i + 1], 11.5)
   for (const r of runways) addStrip(r.p0, r.p1, r.w / 2)
-  const polys = []
   const addPoly = (ring, holes) => {
     const rings = [ring, ...holes]; let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9
     for (const [x, z] of ring) { x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z) }

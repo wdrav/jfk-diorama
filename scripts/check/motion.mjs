@@ -3,7 +3,7 @@
 import fs from 'fs'
 import { createGround } from '../../demo/ground.js'
 import { dims } from '../../demo/dims.js'
-import { createMotion, crosses, DELAY } from '../../demo/motion.js'
+import { createMotion, crosses } from '../../demo/motion.js'
 const file = process.argv[2], old = process.argv.includes('--old'), trace = process.argv.find((a) => a.startsWith('--trace='))?.slice(8)
 const load = (f) => JSON.parse(fs.readFileSync(`demo/data/${f}.json`)).features, ground = createGround(load('jfk_airport')), motion = createMotion(ground)
 const R = fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l)), P = new Map(), t0 = R[0].t
@@ -29,7 +29,7 @@ function oldReport(p, a, t, now) { // main.js before motion.js: dead reckoning, 
   if (was) { p.tCorr = -1e9; const at = oldPos(p, now); p.corr.set(was.x - at.x, was.y - at.y, was.z - at.z); p.tCorr = now; if (p.g?.n) ground.blend(p, was.x, was.y, was.z, Math.min(now - t, 45), p.corr) } else p.tCorr = now
 }
 function oldPos(p, now) { const dt = Math.max(0, Math.min(now - p.tRef, 45)), k = Math.exp(-(now - p.tCorr) / 0.8), o = V(); if (p.g?.n) { ground.at(p, dt, k > 0.001 ? k : 0, o); return o } o.set(p.ref.x + p.v.x * dt + p.corr.x * k, p.ref.y + p.v.y * dt + p.corr.y * k, p.ref.z + p.v.z * dt + p.corr.z * k); if (!p.a.ground && o.y < 5) o.y = 5; return o }
-const acc = [], lat = [], bumps = [], worst = [], back = [], err = []; let frames = 0, legs = 0, coasts = 0, blind = 0
+const acc = [], lat = [], bumps = [], worst = [], back = []; let frames = 0, legs = 0, blind = 0
 for (let now = R[0].t; now < R.at(-1).t; now += 1 / 60) {
   while (i < R.length && R[i].t <= now) {
     const r = R[i++]; off = Math.min(off + 0.006, r.t - r.cap)
@@ -39,7 +39,7 @@ for (let now = R[0].t; now < R.at(-1).t; now += 1 / 60) {
   for (const [hex, p] of P) {
     if (now - p.last > 32) { P.delete(hex); continue }
     let x, y, z
-    if (old) { const o = p.pos = oldPos(p, now); x = o.x; y = o.y; z = o.z } else { const L = p.m.leg; motion.step(p.m, now); if (p.m.leg !== L) { legs++; if (p.m.leg.coast) coasts++ } x = p.m.x; y = p.m.y; z = p.m.z }
+    if (old) { const o = p.pos = oldPos(p, now); x = o.x; y = o.y; z = o.z } else { const L = p.m.leg; motion.step(p.m, now); if (p.m.leg !== L) legs++; x = p.m.x; y = p.m.y; z = p.m.z }
     const q = p.q, w = q && [(x - q[0]) * 60, (y - q[1]) * 60, (z - q[2]) * 60]
     if (w && p.w && (old || p.m.vis === 1 && p.m.rate >= 0 && p.vis === 1) && now - p.first > 16 && y < 300 && hyp(x, z) < 7000 && hyp(w[0], w[2]) > 18) { // fast and low: a take-off or a landing
       const s0 = hyp(p.w[0], p.w[2]), s1 = hyp(w[0], w[2]), dot = (w[0] * p.w[0] + w[2] * p.w[2]) / (s0 * s1 || 1)

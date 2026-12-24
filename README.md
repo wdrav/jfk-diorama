@@ -154,7 +154,7 @@ scripts/
   fetch_data.py        Data baking (OSM, terrain, plane snapshot)
   bake_cars.py         Bakes Kenney's Car Kit into models/cars/ (palette colours become vertex colours)
   setup.sh             Fetches Open Liveries and applies patches/open-liveries.patch
-  shot.sh, shots.sh, probe.sh   Headless-Chrome helpers
+  shot.sh, probe.sh   Headless-Chrome helpers
 vendor/open-liveries/  Open Liveries as a git submodule, pinned to upstream commit bba46d6 (see Credits)
 patches/               Our two small changes to Open Liveries (faster outline lookups, lower-detail fuselage)
 docs/images/           README images

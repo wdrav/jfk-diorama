@@ -1,7 +1,7 @@
 // JetBlue Terminal 5 (Gensler, 2008) + its parking garage and the AirTrain T5/T6 station, JFK. See t5.spec.md for sources, measurements and estimates.
 // Origin = ground level at scene coords [60, -580]. World axes: +x east, +z south, +y up. Not rotated: translate by ORIGIN.
 // The TWA Flight Center (twa.js) sits in the bend of the headhouse; nothing here is drawn inside the TWA footprint.
-import { face, box, extrudeRing, cap, ringOut, ringArea, scanX, prng, UP, DOWN } from './kit.js'
+import { face, box, extrudeRing, cap, ringOut, ringArea, scanX, UP, DOWN } from './kit.js'
 
 export const ORIGIN = [60, -580]
 
@@ -60,7 +60,6 @@ const inRing = (r, x, z) => { const xs = scanX(r, z); for (let k = 0; k + 1 < xs
 export default function build(b, opts = {}) {
   const skip = opts.skip || [] // 'head','wedge','pier','arm','spur','garage','station','roof'
   const R = (p, y) => P3(rel(p), y)
-  const rng = prng(5)
 
   // ------------------------------------------------------------------ a wall run along a ring edge: solid base, glass band with mullions, header band
   // y0..y1 total, yb = top of the solid base, yh = height of the header (fascia); outward normal from the (area>0) ring orientation
@@ -99,7 +98,6 @@ export default function build(b, opts = {}) {
       for (let j = 0; j < x0.length; j += 2) {
         if (x0[j + 1] - x0[j] < 3 || x1[j + 1] - x1[j] < 3) continue
         const q = [R([x0[j] + 0.4, z + 0.4], y), R([x0[j + 1] - 0.4, z + 0.4], y), R([x1[j + 1] - 0.4, z + rowD - 0.4], y), R([x1[j] + 0.4, z + rowD - 0.4], y)]
-        const n = [(q[2][1] - q[0][1]), 0, 0] // dummy to keep the signature explicit
         // wind so the normal points up
         const ux = q[2][0] - q[0][0], uz = q[2][2] - q[0][2], vx = q[3][0] - q[1][0], vz = q[3][2] - q[1][2]
         const ny = uz * vx - ux * vz

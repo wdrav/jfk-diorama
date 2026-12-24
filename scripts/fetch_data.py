@@ -111,22 +111,6 @@ def rings_of(rel):
     return outer, inner
 
 
-def airport_boundary(name, origin, ref):
-    """The aerodrome's outline (aeroway=aerodrome with this ICAO code): the island the miniature keeps."""
-    print(f"{name} boundary…")
-    d = overpass(f'[out:json][timeout:90];(relation["aeroway"="aerodrome"]["icao"="{ref}"];way["aeroway"="aerodrome"]["icao"="{ref}"];);out geom;')
-    p = proj(origin)
-    rings = []
-    for el in d["elements"]:
-        if el["type"] == "relation":
-            rings += [r for r in rings_of(el)[0]]
-        elif "geometry" in el:
-            rings.append([(pt["lat"], pt["lon"]) for pt in el["geometry"]])
-    rings = [[[round(c, 1) for c in p(la, lo)] for la, lo in r] for r in rings]
-    json.dump({"origin": origin, "rings": rings}, open(f"{OUT}/{name}_boundary.json", "w"))
-    print("  ", len(rings), "rings", [len(r) for r in rings])
-
-
 def _int(v):
     try:
         return int(str(v).split(";")[0])

@@ -10,7 +10,7 @@ const area = (r) => r.reduce((s, [x, z], i) => { const [a, b] = r[(i + 1) % r.le
 const pip = ([x, z], r) => { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) if ((r[i][1] > z) !== (r[j][1] > z) && x < ((r[j][0] - r[i][0]) * (z - r[i][1])) / (r[j][1] - r[i][1]) + r[i][0]) c = !c; return c }
 
 /** What a building is: 'garage' | 'tank' | 'canopy' | 'hangar' | 'plant' | 'cargo' | 'office' | 'small'. f: { k, b, n, h }, A: m2. near: is there apron beside it? */
-export function classify(f, A, near) {
+function classify(f, A, near) {
   const n = f.n || ''
   if (f.b === 'storage_tank') return 'tank'
   if (f.b === 'roof' || f.b === 'carport') return 'canopy'
@@ -93,7 +93,7 @@ const DRAW = {
     for (let v = box.v0 + 7; v < box.v1 - 6; v += 34) for (const [a, c] of q.row(v)) for (let u = a + 14; u < c - 10; u += 34) if (q.fits(u, v, 2, 2)) { const p = q.XZ(u, v); q.solid(u, v, 0.25, 0.25, h, h + 6, METAL, METAL, 0.3); q.solid(u, v, 0.3, 2.6, h + 5.9, h + 6.15, METAL, METAL, 0.4); ctx.lamp?.(p[0], h + 5.8, p[1]) }
   },
   hangar(q, h, ctx, f) {
-    const { b, r } = q, acc = ACCENT.find(([re]) => re.test(f.n || ''))?.[1] ?? (r() < 0.5 ? BLUE : GREY), used = []
+    const { r } = q, acc = ACCENT.find(([re]) => re.test(f.n || ''))?.[1] ?? (r() < 0.5 ? BLUE : GREY), used = []
     q.band(q.ring, 0, 1.3, CONC, 0.4); q.band(q.ring, 1.3, h - 1.8, PALE, 0.55); q.band(q.ring, h - 1.8, h, acc, 0.5)
     // doors: on the longest side that faces the apron
     const doors = q.E.filter((e) => e.l > 28 && [8, 22].some((o) => ctx.onApron(q.at(e, e.l / 2, o)))).sort((e, g) => g.l - e.l).slice(0, 2)
@@ -144,7 +144,7 @@ const DRAW = {
     units(q, h, 2 + Math.min(6, Math.floor(ctx.A / 600)), used)
   },
   plant(q, h, ctx) { // heating, cooling and power for the terminals
-    const { b, box, r } = q, used = []
+    const { box } = q, used = []
     q.band(q.ring, 0, 1.5, CONC, 0.4); q.band(q.ring, 1.5, h, PALE, 0.5)
     for (const e of q.E) if (e.l > 12) { // tall glazed bays showing the machinery, between ribs
       const m = Math.max(1, Math.round(e.l / 11)), w = e.l / m

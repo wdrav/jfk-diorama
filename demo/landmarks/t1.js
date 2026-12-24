@@ -1,7 +1,7 @@
 // JFK Terminal 1 (opened 1998, Bodouva + Associates), simplified. See t1.spec.md for sources, measurements and estimates.
 // Origin = ground level at O = scene coords [-1134, -152] (vertex mean of the 134-vertex OSM ring "Terminal 1"). +x east, +z south, +y up.
 // Plan from OSM: a big head house (vaulted glass hall, NE) + a ~220 m long pier running SW + a small NW stub; plus the thin annex "Terminal 1" way (29 vertices).
-import { placed, face, box, cap, earClip, extrudeRing, ringOut, ringArea, scanX, UP } from './kit.js'
+import { placed, face, box, earClip, extrudeRing, ringOut, scanX, UP } from './kit.js'
 
 export const ORIGIN = [-1134, -152]
 
@@ -28,7 +28,6 @@ const KQ = -1410 - (ORIGIN[0] + ORIGIN[1])
 const PIER = clip(RING, ([x, z]) => K - (x - z)) // x - z < K
 const REST = clip(RING, ([x, z]) => (x - z) - K)
 const HEAD = clip(REST, ([x, z]) => (x + z) - KQ) // x + z >= -1410 (scene): drops the NW stub
-const STUB = clip(REST, ([x, z]) => KQ - (x + z))
 
 const H_EDGE = 14, H_CROWN = 23 // head house: wall height at the long sides, vault crown (OSM h = 23.1 m)
 const H_PIER = 10, H_PIER_C = 13
@@ -56,14 +55,7 @@ function vault(b, poly, swap, n, yEdge, yCrown, opt = {}) {
     for (let i = 0; i + 1 < xs.length; i += 2) if (xs[i + 1] - xs[i] > xs[bi + 1] - xs[bi]) bi = i
     S.push({ p, y: prof(p), a: inv(p, xs[bi] + (opt.inset ?? 0.6)), c: inv(p, xs[bi + 1] - (opt.inset ?? 0.6)) })
   }
-  const cen = poly.reduce((s, q) => [s[0] + q[0] / poly.length, s[1] + q[1] / poly.length], [0, 0])
   const V = (pt, y) => [pt[0], y, pt[1]]
-  const inside = ([x, z]) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [xi, zi] = poly[i], [xj, zj] = poly[j]; if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) c = !c } return c }
-  const qh = swap ? [R2, -R2] : [R2, R2]
-  const outward = (A, B, sgn) => { const m = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2], n = [B[1] - A[1], A[0] - B[0]], l = Math.hypot(...n) || 1
-    let f = (n[0] * qh[0] + n[1] * qh[1]) * sgn // sgn: -1 for the low-q end ('a'), +1 for the high-q end ('c')
-    if (Math.abs(f) < 0.25 * l) f = inside([m[0] + (n[0] / l) * 1.5, m[1] + (n[1] / l) * 1.5]) ? -1 : 1
-    f = f >= 0 ? 1 : -1; return [n[0] * f, 0, n[1] * f] }
   for (let k = 0; k < n; k++) {
     const A = S[k], B = S[k + 1]; if (!A || !B) continue
     { const sd = k % 2 ? 0.3 : 0.7; flat(b, [V(A.a, A.y), V(A.c, A.y), V(B.c, B.y)], opt.roof ?? 13, sd); flat(b, [V(A.a, A.y), V(B.c, B.y), V(B.a, B.y)], opt.roof ?? 13, sd) }

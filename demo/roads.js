@@ -17,7 +17,7 @@ const smooth01 = (t) => { const c = t < 0 ? 0 : t > 1 ? 1 : t; return c * c * (3
 /** Road heights (heights.js): sets r.hy (per vertex) and r.hyf (arclength -> height; null on flat roads). */
 export function computeRoadHeights(roads) {
   for (const r of roads) r.level = levelOf(r)
-  return solveHeights(roads)
+  solveHeights(roads)
 }
 
 // Where the travelled lanes of road r are, as the paint above lays them out (used by traffic.js): offsets (m, right of the
@@ -66,7 +66,6 @@ function lineSet(r, n, lw) {
   }
   return out
 }
-const cutRanges = (rs, cs) => { let o = rs; for (const [a, c] of cs) o = o.flatMap(([x, y]) => (y <= a || x >= c ? [[x, y]] : [[x, Math.min(y, a)], [Math.max(x, c), y]].filter(([p, q]) => q - p > 0.8))); return o }
 const lanesFor = (n, w) => ({ n, lw: Math.min(LANE_W, (w - 0.6) / n) })
 
 // Which road ends taper (r.tp[end] = { w, n, T, shift }), decided from the node graph:

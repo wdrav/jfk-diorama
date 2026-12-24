@@ -1,7 +1,7 @@
 // New Terminal One (JFK), under construction, phase 1 due 2026. See nt1.spec.md for sources, measurements and estimates.
 // Origin = ground level at O = scene coords [-758, -3] (vertex mean of the OSM ring "New Terminal 1"). +x east, +z south, +y up.
 // To place in the scene without rotation: translate by ORIGIN (opts.at = ORIGIN), or build(placed(b, ...ORIGIN)).
-import { placed, face, box, cap, extrudeRing, ringOut, ringArea, scanX, UP, DOWN, away } from './kit.js'
+import { placed, face, box, cap, extrudeRing, ringOut, ringArea, scanX, UP, DOWN } from './kit.js'
 
 export const ORIGIN = [-758, -3]
 
@@ -28,7 +28,6 @@ const plen = (pts) => { const d = [0]; for (let i = 1; i < pts.length; i++) d.pu
 const Wp = [P2, P4, P6, P7], We = plen(Wp), Ep = [P1, P0, P8], Ee = plen(Ep)
 const PL = (pts, br, t) => { let i = 0; while (i < pts.length - 2 && t > br[i + 1]) i++; const u = (t - br[i]) / (br[i + 1] - br[i]); return [pts[i][0] + (pts[i + 1][0] - pts[i][0]) * u, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * u] }
 const S = (s, t) => { const w = PL(Wp, We, t), e = PL(Ep, Ee, t); return [w[0] + (e[0] - w[0]) * s, w[1] + (e[1] - w[1]) * s] }
-const P3 = ([x, z], y) => [x, y, z]
 
 // polygon offset (miter) of a closed loop of [x,z]; d > 0 moves inwards
 function inset(poly, d) {

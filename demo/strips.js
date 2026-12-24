@@ -43,7 +43,6 @@ export function strip(b, pts, w, kind, shade, pw = typeof w === 'number' ? w : 0
   b.pwv = old
 }
 export const sc = (o, k) => (typeof o === 'number' ? o * k : o.map((v) => v * k))
-const P = (q) => [q[0], 0, q[1]]
 export function disc(b, c, r, kind, shade, n = 12, y = 0) {
   const old = b.pwv; b.pwv = 0
   for (let i = 0; i < n; i++) {

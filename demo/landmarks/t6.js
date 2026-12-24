@@ -3,7 +3,7 @@
 // Plan frame (u, v): u runs along the concourse (NW -> SE, 38.75 deg south of east) from the ring's NW corner P0, v is perpendicular
 // (v > 0 = landside / south-west, v < 0 = airside / north-east). The OSM ring (jfk_airport.json 14306) is cut into stepped flat-roof
 // zones (low landside strip -> higher airside), carrying solar-panel fields, skylights, plant, a raised oculus pavilion and a wave canopy.
-import { face, earClip, ringOut, ringArea, scanX, sub, cross, dot, add, mul, UP, DOWN, tube } from './kit.js'
+import { earClip, ringOut, ringArea, scanX, sub, cross, dot, add, mul, UP, DOWN, tube } from './kit.js'
 
 export const ORIGIN = [-150, -760]
 export const SOURCES = [{ file: 'jfk_airport.json', index: 14306, k: 'terminal', n: 'Terminal 6', vertices: 37 }]
@@ -72,7 +72,7 @@ const OBST = [ // solar rows keep out of these rectangles (u0,u1,v0,v1)
   ...PLANT.map(([u, v, a, b]) => [u - a / 2, u + a / 2, v - b / 2, v + b / 2]),
 ]
 
-export default function build(b, opts = {}) {
+export default function build(b) {
   const F = (pts, kind, dir, shade) => {
     const n = pts.length === 3 ? cross(sub(pts[1], pts[0]), sub(pts[2], pts[0])) : cross(sub(pts[2], pts[0]), sub(pts[3], pts[1]))
     let d = dir

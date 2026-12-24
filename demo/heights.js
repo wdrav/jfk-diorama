@@ -78,5 +78,4 @@ export function solveHeights(ways, { deck = 6.5, grade = 0.08, clear = 5.6, abut
     w.hyf = (s) => { if (s < S[j]) j = 0; while (j < S.length - 2 && s > S[j + 1]) j++; const t = Math.max(0, Math.min(1, (s - S[j]) / ((S[j + 1] - S[j]) || 1))); return H[j] + (H[j + 1] - H[j]) * t }
   }
   for (const w of ways) { delete w.ix; delete w.is }
-  return { crossings: cross.map(([u, l]) => ({ up: u.w, low: l.w, at: [Math.round(X[u.a]), Math.round(Z[u.a])], gap: h[u.a] - Math.max(h[l.a], h[l.c]) })), maxGrade: segs.reduce((m, s) => Math.max(m, Math.abs(h[s.a] - h[s.c]) / (hyp(X[s.a] - X[s.c], Z[s.a] - Z[s.c]) || 1)), 0) }
 }

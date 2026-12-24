@@ -1,6 +1,5 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { buildAircraft, dims } from './aircraft.js'
 import { createClouds, MAX_SHADOWS } from './clouds.js'
 import { createLiveries } from './liveries.js'
@@ -127,7 +126,6 @@ const sunLight = new THREE.DirectionalLight('#fff', 1)
 const hemi = new THREE.HemisphereLight('#fff', '#888', 1)
 scene.add(sunLight, hemi)
 
-const v3 = (c) => new THREE.Color(c)
 const worldMat = new THREE.ShaderMaterial({
   side: THREE.DoubleSide,
   uniforms: {
@@ -448,13 +446,6 @@ class Builder {
       const [ax, az] = line[i], [bx, bz] = line[i + 1]
       const dx = bx - ax, dz = bz - az, L = Math.hypot(dx, dz) || 1, nx = (-dz / L) * w / 2, nz = (dx / L) * w / 2
       this.quad([ax + nx, y, az + nz], [bx + nx, y, bz + nz], [bx - nx, y, bz - nz], [ax - nx, y, az - nz], k, s)
-    }
-  }
-  dashes(line, w, y, k, dash, gap) {
-    for (let i = 0; i < line.length - 1; i++) {
-      const [ax, az] = line[i], [bx, bz] = line[i + 1], L = Math.hypot(bx - ax, bz - az)
-      for (let d = gap; d + dash < L - gap; d += dash + gap)
-        this.ribbon([[ax + (bx - ax) * d / L, az + (bz - az) * d / L], [ax + (bx - ax) * (d + dash) / L, az + (bz - az) * (d + dash) / L]], w, y, k)
     }
   }
   static concat(list) {
@@ -842,7 +833,7 @@ function standSnapper(ap, extra = null) {
 // Each plane keeps its last report: `ref` (where it was at time `tRef`, seconds on the page clock) and `v` (m/s);
 // between reports it flies on by dead reckoning. A new report doesn't make it jump: the gap between where it's
 // drawn and where the report puts it (`corr`) fades out over a second or two. Heading turns the same way.
-const MAX_PLANES = 600, MAX_GLIDE = 45 // stop extrapolating a plane we haven't heard from in 45 s
+const MAX_GLIDE = 45 // stop extrapolating a plane we haven't heard from in 45 s
 // Nose attitude = flight-path angle (climb or descent, from vertical rate vs ground speed) + angle of attack.
 // Slow planes (takeoff, approach) fly at a higher angle of attack, so a 3° approach still shows the nose a
 // little up, a takeoff climb shows ~12-15° up, and a level cruise sits about level.
@@ -1153,7 +1144,7 @@ if (params.has('snapshot')) fleet.ingest(jPl, false)
 else await Promise.race([Promise.all([poll(), loadTracks()]), new Promise((r) => setTimeout(r, 4000))]) // don't hold the page for a slow feed
 if (!fleet.data) fleet.ingest(jPl, false)
 
-let current = null, tween = null, pixel = 1
+let tween = null, pixel = 1
 $('#px').oninput = (e) => { pixel = Number(e.target.value); $('#pxv').textContent = pixel === 1 ? 'off' : pixel + '×'; resize() }
 
 function styleWorld(w, s) {

@@ -16,7 +16,7 @@ cache/
 # Old backups and the retired Denver version (kept locally only)
 archive/
 
-# Scratch screenshots from scripts/shot.sh and scripts/shots.sh (README images live in docs/images/)
+# Scratch screenshots from scripts/shot.sh (README images live in docs/images/)
 shots/
 
 # Local working notes (research, decisions and plans for other sites): kept out of the public repo

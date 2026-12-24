@@ -24,8 +24,8 @@ export function prepareRail(rail, roads) {
   const used = new Set(ROUTES.flatMap((r) => r.ids)) // crossovers and sidings without trains are left out
   const tracks = rail.tracks.filter((t) => used.has(t.id)).map((t) => ({ ...t, line: t.line.map((p) => [...p]), nodes: [...t.nodes], bridge: t.bridge || OPEN.has(t.id), tunnel: t.tunnel && !OPEN.has(t.id), level: t.tunnel && !OPEN.has(t.id) ? -1 : 9 }))
   round(tracks)
-  const info = solveHeights(tracks, { deck: 9.5, grade: 0.06, floor: (x, z, w) => { if (!w.bridge) return 0; const y = road.top(x, z); return y > -1 ? y + 6.4 : 0 } })
-  return { tracks, stops: rail.stops, platforms: rail.platforms, info, space: clearance(tracks, () => 2.3, 1.4, 6.5) }
+  solveHeights(tracks, { deck: 9.5, grade: 0.06, floor: (x, z, w) => { if (!w.bridge) return 0; const y = road.top(x, z); return y > -1 ? y + 6.4 : 0 } })
+  return { tracks, stops: rail.stops, platforms: rail.platforms, space: clearance(tracks, () => 2.3, 1.4, 6.5) }
 }
 
 const profile = (t, step = 6) => { // points every ~6 m with heights
