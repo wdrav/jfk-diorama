@@ -88,13 +88,22 @@
           border-radius: 999px; background: rgb(255 255 255 / .75); backdrop-filter: blur(6px); white-space: nowrap; pointer-events: none; }
   .night #hint, .blueprint #hint { background: rgb(10 20 40 / .6); color: #e6eefc; }
   #flight-ctl { display: none; }
+  #next { width: 100%; display: flex; align-items: center; gap: 7px; font-weight: 600; margin-top: 2px; }
+  #next svg, #zoom-land svg { width: 18px; height: 18px; flex: none; }
+  #next small { margin-left: auto; font: 500 11px/1 system-ui, sans-serif; opacity: .65; font-variant-numeric: tabular-nums; }
+  #zoom-land { display: grid; place-items: center; padding: 0; color: #1d2733; }
+  #zoom-land.on { color: #fff; background: #1d2733 !important; }
+  #wait { position: fixed; left: 50%; bottom: calc(48px + var(--sb)); transform: translateX(-50%); z-index: 2; display: none; align-items: center; gap: 8px; max-width: calc(100vw - 32px); box-sizing: border-box;
+          padding: 4px 4px 4px 12px; border-radius: 999px; background: #1d2733; color: #fff; font-size: 12.5px; white-space: nowrap; box-shadow: 0 2px 12px rgb(0 0 0 / .25); font-variant-numeric: tabular-nums; }
+  #wait.on { display: flex; }
+  #wait button { width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: rgb(255 255 255 / .16); color: #fff; line-height: 1; }
   /* ---- phones and tablets (touch, no hover): compact menu, bottom sheet, zoom buttons up top ---- */
   @media (hover: none) and (pointer: coarse), (max-width: 700px) {
     #panel { width: auto; min-width: 0; max-width: min(320px, calc(100vw - 88px - var(--sl) - var(--sr))); }
     #panel:not(.open) { width: 210px; }
     #panel { transition: width .28s ease; }
     #panel.open { width: min(320px, calc(100vw - 88px - var(--sl) - var(--sr))); }
-    #menu-toggle .stat { display: none; }
+    #menu-toggle .stat, #zoom-land { display: none; }
     #panel button { padding: 7px 11px; }
     #zoom { right: calc(12px + var(--sr)); top: calc(12px + var(--st)); bottom: auto; }
     #zoom button { width: 44px; height: 44px; }
@@ -107,6 +116,8 @@
     #flight-ctl { display: flex; position: absolute; top: 6px; right: calc(6px + var(--sr)); gap: 2px; z-index: 2; }
     #flight-ctl button { width: 32px; height: 32px; padding: 0; border-radius: 16px; line-height: 1; font-size: 15px; background: rgb(255 255 255 / .85); }
     #flight.on ~ #hint { opacity: 0; }
+    #flight.on ~ #wait { bottom: calc(34dvh + 12px + var(--sb)); }
+    #wait button { width: 36px; height: 36px; }
     #hint { bottom: calc(10px + var(--sb)); white-space: normal; text-align: center; width: max-content; max-width: calc(100vw - 32px); transition: opacity .6s; }
     #hint.gone { opacity: 0; }
     .lbl { font-size: 9px; padding: 2px 3px; }
@@ -139,8 +150,10 @@
   <button id="zoom-in" aria-label="Zoom in" title="Zoom in (+)">+</button>
   <button id="zoom-out" aria-label="Zoom out" title="Zoom out (−)">−</button>
   <button id="zoom-reset" aria-label="Reset view" title="Reset view (0)">⟲</button>
+  <button id="zoom-land" aria-label="Watch the next landing" title="Watch the next landing"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M2.5 19h19v2h-19zM19.3 14.9c.8.2 1.6-.3 1.8-1.1.2-.8-.3-1.6-1.1-1.8l-5.3-1.4-2.8-9L10 1v8.3L5 8l-.9-2.3-1.5-.4v5.2z"/></svg></button>
 </div>
 <div id="hint" aria-hidden="true">Drag to rotate · Right-drag or Shift-drag to pan · Scroll to zoom toward the pointer · Double-click to zoom in · Click a plane for details</div>
+<div id="wait" role="status"><span id="wait-text"></span><button id="wait-stop" aria-label="Stop waiting" title="Stop waiting">✕</button></div>
 <div id="loading">Loading JFK…</div>
 <aside id="panel">
   <button id="menu-toggle" type="button" aria-expanded="false" aria-controls="menu-body">
@@ -148,6 +161,7 @@
     <svg class="chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
   </button>
   <div id="menu-body" role="region" aria-label="Menu"><div id="menu-inner">
+    <button id="next" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M2.5 19h19v2h-19zM19.3 14.9c.8.2 1.6-.3 1.8-1.1.2-.8-.3-1.6-1.1-1.8l-5.3-1.4-2.8-9L10 1v8.3L5 8l-.9-2.3-1.5-.4v5.2z"/></svg>Watch next landing<small id="next-in"></small></button>
     <h2>Art style</h2>
     <div class="row" id="styles"></div>
     <h2>Pixel size <span id="pxv" style="text-transform:none;letter-spacing:0"></span></h2>

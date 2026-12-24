@@ -20,6 +20,7 @@ import { paintRunway, paintTaxiways, paintTaxiOverpasses, mergeRunways } from '.
 import { createMiniMap, distanceKm } from './minimap.js'
 import { LANDMARKS, activeLandmarks, placedShaded, SIGNS } from './landmarks/index.js'
 import { inferJetBridges, terminalRingsOf } from './jetbridges.js'
+import { onFinal } from './landing.js'
 
 THREE.ColorManagement.enabled = false // author colours = screen colours (it's a style demo)
 const $ = (s) => document.querySelector(s)
@@ -1081,7 +1082,7 @@ function nyStyle() {
 }
 let style = STYLES[params.get('style')] ? params.get('style') : nyStyle()
 let liveriesLib = null, selected = null, down = null
-const fleet = createFleet(jfkWorld, standSnapper(jAp, jExtra), createGround(jAp.features, jOverpass))
+const jGround = createGround(jAp.features, jOverpass), fleet = createFleet(jfkWorld, standSnapper(jAp, jExtra), jGround)
 if (params.has('debug')) window.__fleet = fleet
 jfkWorld.add(fleet.grp)
 const traffic = createTraffic(jfkWorld, [...jExtra.features.filter((f) => f.k !== 'road'), ...jfkWorld.userData.roads], jAp.features, { overpass: jOverpass }); jfkWorld.add(traffic.grp)
@@ -1216,7 +1217,7 @@ function meta() {
     ? `<span class="live">● Live</span> · updated ${ago < 2 ? 'just now' : ago + ' s ago'}${poll.fails ? ' · reconnecting…' : ''}`
     : `Snapshot from ${new Date(d.captured * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })} (live feed unavailable), looping`
   $('#meta').innerHTML = `${status}<br>${n} aircraft (${air} airborne, ${n - air} on the ground${ghosts ? `, ${ghosts} remembered` : ''})<br>` +
-    (fleet.live ? `<span class="note">Planes are drawn ${DELAY} s behind live, so they can move smoothly.</span><br>` + '<span class="note">Many planes switch their transponder off at the gate. Faded labels are planes last heard parked there; gates fill in as planes arrive.</span><br>' : '') +
+    (fleet.live ? `<span class="note">Planes are drawn ${DELAY} s behind live, so they can move smoothly.</span><br>` + '<span class="note">Faded labels are parked planes. Many switch their transponder off at the gate and are shown where they were last heard; gates fill in as planes arrive.</span><br>' : '') +
     `Aircraft: <a href="https://adsb.fi">adsb.fi</a> + <a href="https://adsb.lol">adsb.lol</a> · Routes: <a href="https://www.adsbdb.com">adsbdb</a> · Liveries: <a href="https://github.com/majonesmax/open-liveries">Open Liveries</a> · Cars: <a href="https://kenney.nl/assets/car-kit">Kenney</a> (CC0) · Map © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors · Water: <a href="https://registry.opendata.aws/terrain-tiles/">AWS Terrain Tiles</a>` +
     `<br><span class="note">Inspired by <a href="https://tinysfo.com">Tiny SFO</a> by <a href="https://eliot.sh">Eliot Hertenstein</a> (<a href="https://twitter.com/eiioth">@eiioth</a>)</span>`
 }
@@ -1249,7 +1250,7 @@ setInterval(statusDot, 1000); statusDot()
   addEventListener('keydown', (e) => { if (e.key === 'Escape' && panel.classList.contains('open')) { setOpen(false); toggle.focus() } })
   // touch: tapping outside closes it, and so does choosing an art style
   document.addEventListener('pointerdown', (e) => { if (!canHover.matches && !panel.contains(e.target)) setOpen(false) })
-  $('#styles').addEventListener('click', () => { if (!canHover.matches) setOpen(false) })
+  for (const id of ['#styles', '#next']) $(id).addEventListener('click', () => { if (!canHover.matches) setOpen(false) })
 
   // bottom sheet controls (phones)
   const flight = $('#flight')
@@ -1298,14 +1299,14 @@ addEventListener('resize', resize)
 
 // ---------------------------------------------------------------- easier camera controls
 // fly the camera to look at `t` from `dist` away, keeping the current viewing direction
-function flyTo(t, dist, ms = 700) {
-  const dir = camera.position.clone().sub(controls.target).normalize()
+function flyTo(t, dist, ms = 700, on = null, dir = camera.position.clone().sub(controls.target).normalize()) { // on: a plane to keep up with
   dist = THREE.MathUtils.clamp(dist, controls.minDistance, controls.maxDistance)
-  tween = { t0: performance.now(), ms, p0: camera.position.clone(), q0: controls.target.clone(), t: t.clone(), p: t.clone().addScaledVector(dir, dist) }
+  tween = { t0: performance.now(), ms, p0: camera.position.clone(), q0: controls.target.clone(), t: t.clone(), p: t.clone().addScaledVector(dir, dist), on, at: on?.m.position.clone() }
 }
-const zoomBy = (f) => flyTo(controls.target, camera.position.distanceTo(controls.target) * f, 450)
-const resetView = () => { if (following) following = false; goHome() }
+const zoomBy = (f) => flyTo(controls.target, camera.position.distanceTo(controls.target) * f, 450, following ? selected?.p : null)
 let following = false
+const follow = (on) => { following = on; document.querySelector('#info [data-act=follow]')?.classList.toggle('on', on) }
+const resetView = () => { follow(false); goHome() }
 // double-click: fly in on the spot under the pointer (the ground at the target's height)
 function zoomInAt(x, y) {
   ray.setFromCamera(new THREE.Vector2((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1), camera)
@@ -1376,6 +1377,7 @@ async function select(p) {
     `<div class="muted small">Route: adsbdb.com (the usual route for this flight number)</div>`
   refreshPanel()
 }
+const mmss = (sec) => `${Math.floor(Math.round(sec) / 60)}:${String(Math.round(sec) % 60).padStart(2, '0')}`
 const dur = (sec) => { const m = Math.max(1, Math.round(sec / 60)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min` }
 // Time in the air / to go (estimates). Seen it take off or land -> the real time. Otherwise: total flight ~ 25 min of climb, descent and
 // vectoring + great-circle distance at ~860 km/h (~465 kt), apportioned by how far along the route it is; time to go = distance left at its
@@ -1384,7 +1386,7 @@ const dur = (sec) => { const m = Math.max(1, Math.round(sec / 60)); return m < 6
 function etaLine(p, r) {
   const a = p.d ?? p.a, h = p.hist, now = performance.now() / 1000, n = h.length
   if (a.ground) {
-    for (let i = n - HS; i > 0; i -= HS) if (h[i + 4] && !h[i - 1]) return `Landed ~${dur(now - h[i])} ago` // the first ground point after the last airborne one
+    for (let i = n - HS; i > 0; i -= HS) if (h[i + 4] && !h[i - 1]) return now - h[i] < 50 + DELAY ? 'Just landed' : `Landed ~${dur(now - h[i])} ago` // the first ground point after the last airborne one
     return a.parked ? 'At the gate' : (a.gs || 0) >= 3 ? 'Taxiing' : 'On the ground'
   }
   const [lat, lon] = geoOf(p.m.position, GEO), here = [lat, lon], org = [r.o.latitude, r.o.longitude], dst = [r.d.latitude, r.d.longitude]
@@ -1402,7 +1404,8 @@ function refreshPanel() {
   const sel = selected?.p, fx = $('#fx')
   if (!sel || !fx) return
   const a = sel.d ?? sel.a, vs = a.vs || 0
-  const where = a.remembered ? `Parked · last heard ${ago(a.age)} ago` : a.ground ? 'On the ground'
+  const f = sel.mo && !a.ground ? onFinal(sel.mo, jGround.runways) : null
+  const landing = f && `Landing on runway ${f.runway} in ${mmss(f.sec)}`, where = landing && !$('#eta') ? landing : a.remembered ? `Parked · last heard ${ago(a.age)} ago` : a.ground ? 'On the ground'
     : Math.round(a.alt_ft).toLocaleString() + ' ft' + (vs > 300 ? ' ↑' : vs < -300 ? ' ↓' : '')
   fx.textContent = `${where} · ${Math.round(a.gs || 0)} kt · feed ${a.feed}`
   const r = selected.route
@@ -1415,16 +1418,50 @@ function refreshPanel() {
   else if (fromHere) status = `Departed for ${d.municipality}`
   else status = a.ground ? '' : `Passing over, ${o.municipality} to ${d.municipality}`
   if (st && st.textContent !== status) st.textContent = status
-  const line = a.remembered ? '' : etaLine(sel, r)
+  const line = a.remembered ? '' : landing || etaLine(sel, r)
   if (eta && eta.textContent !== line) eta.textContent = line
 }
 fleet.onIngest = refreshPanel
 
+// ---------------------------------------------------------------- watch the next landing
+// Joins a plane once it is over the map (before that there is only cloud below it) and follows it to the end of its roll. If none is that close, waits for one (a small pill says so).
+const JOIN = 42, TOO_LATE = 12 // s before touchdown
+let waiting = false, watched = null
+function nextLanding() { // the soonest one there is still time to join: { p, runway, sec, ux, uz }
+  let best = null
+  for (const p of fleet.list) { if (!p.mo?.live || p.a.remembered) continue; const f = onFinal(p.mo, jGround.runways); if (f && f.sec > TOO_LATE && (!best || f.sec < best.sec)) best = { p, ...f } }
+  return best
+}
+function join({ p, ux, uz }) {
+  waiting = false; watched = p
+  const other = selected?.p !== p; if (other && selected) deselect()
+  follow(true); if (other) select(p)
+  // from behind and beside, on the side away from the terminals, so the airport is the backdrop
+  const q = p.m.position, side = -uz * q.x + ux * q.z > 0 ? 1 : -1, tall = innerWidth < innerHeight
+  flyTo(q, tall ? 420 : 300, matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 2600, p, new THREE.Vector3(-ux * 0.86 - uz * side * 0.5, 0.24, -uz * 0.86 + ux * side * 0.5).normalize())
+  tween.rise = Math.min(900, tween.p0.distanceTo(tween.p) * 0.22)
+}
+function landingTick() {
+  const n = fleet.live ? nextLanding() : null, on = waiting || !!watched
+  if (watched && (selected?.p !== watched || !following)) watched = null // the visitor went elsewhere
+  if (watched && !(watched.mo.y > 0) && watched.mo.v < 16) { watched = null; follow(false) } // rolled out: leave the camera there
+  if (waiting && n && n.sec <= JOIN) join(n)
+  if (watched) refreshPanel() // its countdown
+  $('#next').classList.toggle('on', on); $('#zoom-land').classList.toggle('on', on); $('#next').disabled = $('#zoom-land').disabled = !fleet.live
+  $('#next-in').textContent = watched ? 'watching' : n ? `in ${mmss(n.sec)}` : ''
+  $('#wait').classList.toggle('on', waiting)
+  if (waiting) $('#wait-text').textContent = n ? `${n.p.a.cs || n.p.a.reg || 'Next plane'} lands in ${mmss(n.sec)}` : 'Waiting for the next arrival…'
+}
+const watchLanding = () => { if (waiting || watched) { waiting = false; if (watched) { watched = null; follow(false) } } else waiting = true; landingTick() }
+$('#next').onclick = watchLanding; $('#zoom-land').onclick = watchLanding
+$('#wait-stop').onclick = () => { waiting = false; landingTick() }
+setInterval(landingTick, 500)
+
 $('#info').addEventListener('click', (e) => {
   const act = e.target.dataset?.act, p = selected?.p
   if (!act || !p) return
-  if (act === 'zoom') flyTo(p.m.position, Math.max(120, p.m.userData.size * 4), 900)
-  if (act === 'follow') { following = !following; e.target.classList.toggle('on', following); if (following) flyTo(p.m.position, Math.min(camera.position.distanceTo(controls.target), 1500), 900) }
+  if (act === 'zoom') flyTo(p.m.position, Math.max(120, p.m.userData.size * 4), 900, p)
+  if (act === 'follow') { follow(!following); if (following) flyTo(p.m.position, Math.min(camera.position.distanceTo(controls.target), 1500), 900, p) }
 })
 // Which plane is under the pointer: an exact hit on its model, else the nearest one within ~16 px of the
 // pointer (planes are often only a few pixels long, so exact hits alone are fiddly).
@@ -1590,7 +1627,9 @@ function frame(now) {
   if (!frame.bench) watchSpeed(now)
   if (tween) {
     const k = Math.min(1, (now - tween.t0) / (tween.ms ?? 1600)), e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2
+    if (tween.on) { const m = tween.on.m.position; tween.t.add(m).sub(tween.at); tween.p.add(m).sub(tween.at); tween.at.copy(m) } // the plane flies on meanwhile
     camera.position.lerpVectors(tween.p0, tween.p, e); controls.target.lerpVectors(tween.q0, tween.t, e)
+    if (tween.rise) camera.position.y += tween.rise * Math.sin(Math.PI * e) // up and over
     if (k === 1) tween = null
   }
   if (following && selected && !tween) {

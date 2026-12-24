@@ -136,6 +136,7 @@ demo/                  The web app (static files)
   motion.js            How live planes move: 12 s behind the feed, along planned legs, so nothing jumps (also glide path and flare); spacing between taxiing planes
   buildings.js         The airport's other buildings by type (garages, hangars, cargo, offices, power plant, tanks) and car parks
   compact.js           Merges each aircraft into a few meshes, with a simple version for small sizes and one for shadows
+  landing.js           Which plane lands next, where and when ("Watch next landing")
   ramp.js              Ground crews around parked planes, and baggage trains and trucks on the service lanes (all invented)
   heights.js           One height solver for elevated roads and the AirTrain (clearance at crossings, limited slopes)
   passages.js          Openings where a road or train runs through a building; walkways that stand over roads
