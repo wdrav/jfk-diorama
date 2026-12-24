@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bake the JFK data for the demo (the Denver half lives in archive/denver/).
+"""Bake the JFK data for the demo.
 
 Outputs (in ../demo/data/):
   jfk_airport.json       OSM runways/taxiways/aprons/terminals/buildings at JFK
