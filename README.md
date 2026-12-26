@@ -255,8 +255,8 @@ These are ideas from research. None of them is built.
 ([GitHub](https://github.com/eiiot), [X/Twitter](https://twitter.com/eiioth)). Tiny SFO is not open source. This
 project does not use its code, art, liveries or tiles.
 
-**The project's own licence has not been chosen yet. Until one is added, all rights are reserved.**
-The third-party data and code below keep their own licences.
+The project's own code is released under the [MIT licence](LICENSE).
+The third-party data and code below keep their own licences and terms.
 
 | What | Source | Licence / terms |
 |---|---|---|
